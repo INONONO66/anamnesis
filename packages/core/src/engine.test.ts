@@ -275,6 +275,27 @@ describe.serial("Engine storage lifecycle", () => {
     );
   }, 180000); // Two real schema/index publication barriers, not a latency assertion.
 
+  test.serial("init deletes the ConductingArc and embedding rows and vector indexes earlier versions left (D63)", async () => {
+    await runAdmin(`MERGE (m:Meta {key:'meta'}) SET m.conducting_arc_ready = true, m.conducting_arc_revision = 3
+      CREATE (:ConductingArc {source_id:'d63-a', link_id:'d63-l'}), (:ConductingArcCoverage {stream:'d63', generation:0}),
+        (:EmbeddingVector:Embedding_d63 {key:'d63-k', vector:[1.0, 0.0]}), (:EmbeddingProfile {id:'d63'})`);
+    await runAdmin("CREATE VECTOR INDEX vec_fact_d63 IF NOT EXISTS FOR (v:Embedding_d63) ON (v.vector) OPTIONS {indexConfig: {`vector.dimensions`: 2, `vector.similarity_function`: 'cosine'}}");
+    expect(await schemaObjectNames("INDEXES")).toContain("vec_fact_d63");
+
+    await engine.init();
+
+    expect(await schemaObjectNames("INDEXES")).not.toContain("vec_fact_d63");
+    const driver = adminDriver();
+    try {
+      const { records } = await driver.executeQuery(`MATCH (m:Meta {key:'meta'})
+        RETURN COUNT { MATCH (n:ConductingArc|ConductingArcCoverage|EmbeddingVector|EmbeddingProfile) } = 0 AS cleared,
+          m.conducting_arc_ready IS NULL AND m.conducting_arc_revision IS NULL AS metaCleared`);
+      expect(records[0]!.toObject()).toEqual({ cleared: true, metaCleared: true });
+    } finally {
+      await driver.close();
+    }
+  }, 180000);
+
   test.serial("store exposes its effective default and explicit database", async () => {
     const defaultStore = new Store(TEST_DB);
     const explicitStore = new Store({ ...TEST_DB, database: "analytics" });
