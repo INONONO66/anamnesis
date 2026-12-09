@@ -10,7 +10,7 @@ Episodes, drives each window through the configured chat provider as one
 cuts a caught-up generation over. Each target still has its own pipeline: a
 claim task followed by its unique child judge task; retained claims
 materialize generation-scoped Facts,
-Entities, evidence links and conducting arcs, and the relation judge (D53)
+Entities and evidence links, and the relation judge (D53)
 gates every Fact to Fact relation. Pipeline state lives in
 `extraction-state.json` with sealed-entry pruning (D55).
 
@@ -103,7 +103,7 @@ The RPC value shapes (`ModelTask`, `ExtractionAttempt`, `ExtractionJudgeInput`,
 `ExtractionDisposition`, `ExtractionPipeline`) are unchanged; they are now
 built from the journal entry instead of graph nodes. Neo4j keeps
 `ExtractionGeneration`, `ExtractionCoverage` and the memory the pipeline
-materializes: Facts, Entities, evidence links and conducting arcs.
+materializes: Facts, Entities and evidence links.
 
 The file is bounded by a retention rule. An entry leaves the journal once
 coverage has sealed its source for its generation and materialization is
@@ -174,7 +174,7 @@ materializations. Its bounded evidence/witness checks account for up to 64 claim
 per source rather than mistaking the 256-source bound for a 256-Fact bound.
 The pipeline never writes to the Episode itself; coverage is the only cursor.
 Materialization and cutover additionally check persisted generation custody,
-conducting arcs, policy, indexes and optional embedding coverage. Original bytes,
+policy and indexes. Original bytes,
 source records, episode lineage and receipt/Hit authority are unchanged.
 
 The separate [Episode lineage admission](episode-lineage.md) now retains
@@ -183,6 +183,5 @@ adapter. It does not change this extraction ABI or authorize its
 dispositions.
 
 This pipeline does not certify semantic equivalence, contradiction, attribution
-quality, Community synthesis or full G004 acceptance. Existing graph and offline
-GDS qualification remain separate. The live opt-in QA run is documented in the
+quality or full G004 acceptance. The live opt-in QA run is documented in the
 [runtime README](README.md#live-extraction-acceptance-explicit-opt-in).

@@ -14,18 +14,15 @@ The repository (branch `anamnesis2`) holds `packages/protocol`,
 - the extraction scheduler with windowed claims, the optional Jev pre-gate,
   validated Fact writes, the relation judge and generation cutover
   (docs/02 §5);
-- the Fact embedding lane (docs/01 §4);
 - `recall` as `derived-hybrid-v1`: Episode exact-ID, BM25 and session
-  channels, Fact BM25 and vector channels, uniform-seed PPR over seed-adjacent
-  ConductingArc rows, policy and validity filters, exact budgets and one
-  durable Usage per recall ([05-recall](05-recall.md));
+  channels, the Fact BM25 channel, policy and validity filters, exact budgets
+  and one durable Usage per recall ([05-recall](05-recall.md));
 - `report_outcome` with signed Episode credit (docs/04);
 - content-scope policy by Episode or source, the identity lane, the markdown
-  projection, journaled backup and restore, and the `graph.envelope`
-  diagnostic read.
+  projection, and journaled backup and restore.
 
 Neo4j holds memory and the cursors that resume work. Pipeline bookkeeping is
-in state files under the runtime root (D54, D55). Collected raw data stays
+in state files under the runtime root (D55). Collected raw data stays
 outside the graph; the archive is the collection source of truth and Neo4j is
 the memory (D56).
 
@@ -36,14 +33,11 @@ entry, code and tests in the same change.
 
 | Target | Ships today | Evidence needed before it ships |
 |---|---|---|
-| Entity and relationship vector channels | Fact vectors only, one `vec_fact_<profileId>` index per profile; no Entity or `RELATES_TO` vector property or index | a profile and index scheme for the new targets, coverage rules, and a recall evaluation showing the channel helps |
+| Any mechanism D63 removed (embeddings, PPR, graph traversal at recall) | none | a result on the recall question set (`scripts/eval/`) that beats the 2026-11-29 BM25 baseline |
 | Fact session channel | Episode session channel (last 32 Episodes); the per-Fact session window is assembly, not a channel | a bounded per-Episode Fact read and an evaluation against the window |
 | Entity identity channel and the `entities` block | Episode exact-ID lookup (`identity_mode: "exact_episode_id"`); `entities` is always empty; the D59 identity lane is not read by recall | linking extracted Entities to Persons, and a channel that doesn't leak denied mentions |
-| Hub damping | every candidate seeds with weight 1; saturated sources are skipped only in `graph.envelope` | a degree signal recall can read cheaply, and an ablation (docs/07 §7) |
-| Top-128 seed cap | no cap; every distinct candidate seeds | seed ranking, then the cap |
-| 2,000-node / 20,000-link bounded online envelope and its timeout degradation | recall reads seed-adjacent rows with `LIMIT 1024` and no timeout; `graph.envelope` has 2,000/20,000 caps but recall doesn't call it | a two-hop mass-ordered read, its deadline and whole-channel drop, and truncation validation against full-view GDS |
 | D46 occurrence grouping | every occurrence is its own Fact; recall returns up to four `CONTRASTS` peers per Fact with no counts or completeness flags | a pinned grouping key, the counted conflict scan with `conflict_total` / `conflict_truncated` / `conflict_redacted`, and their warnings |
-| Dreaming | no `dream` RPC, job store, Community writer, synthesis or profile cache; `HAS_MEMBER`, `anamnesis.community/1` and `anamnesis.synthesis/1` are registered with no writer | a bounded export, a networkless GDS Leiden run, a pinned community generation and exact-support synthesis |
+| Dreaming | no `dream` RPC, job store, community kind, synthesis or profile cache | a bounded export, a pinned community generation, exact-support synthesis, and an evaluation that shows it helps recall |
 
 Other open items, each smaller:
 
@@ -56,11 +50,8 @@ Other open items, each smaller:
 - **Broader policy selectors.** Only `episode_id` and `source` with `content`
   scope exist. Entity, schema, sub-kind, modality and literal selectors and a
   `derived` scope were designed under D43.
-- **Embedding profile lifecycle.** One fingerprint per profile today. Separate
-  model and index fingerprints, a qualification record, a build lifecycle and
-  a production-activation block were designed under D51.
-- **Scale benches and truncation validation** (docs/07 §3, §4). No latency or
-  scale number in this document set is a measurement.
+- **Scale benches.** No latency or scale number in this document set is a
+  measurement.
 - **Generation garbage collection.** Retired generations stay on disk.
 
 ## Not doing
@@ -89,5 +80,3 @@ Other open items, each smaller:
   nor indexed (D48).
 - Corroboration by repetition. Occurrence count, root count and echo depth
   never move confidence, mass, utility, ranking or a conflict winner (D49).
-- Truncating, chunking or zero-filling an embedding input to produce a vector
-  (D54).

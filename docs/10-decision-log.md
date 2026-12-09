@@ -9,7 +9,7 @@ keeps its number.
 
 | Kept in full | Superseded or released (one line) | Historical (one line) |
 |---|---|---|
-| D1–D6, D10, D11, D14, D16, D19–D21, D25, D26, D28, D31, D36–D39, D41–D44, D46–D49, D52–D62 | D13, D22, D24, D27, D29, D33, D40, D45, D50 | D0, D7–D9, D12, D15, D17, D18, D23, D30, D32, D34, D35, D51 |
+| D1–D6, D10, D11, D14, D16, D19–D21, D25, D26, D28, D31, D36–D39, D41–D44, D46–D49, D52–D63 | D13, D22, D24, D27, D29, D33, D40, D45, D50 | D0, D7–D9, D12, D15, D17, D18, D23, D30, D32, D34, D35, D51 |
 
 
 ## D0 — main retired, anamnesis2 is the mainline, previous drafts retired
@@ -118,6 +118,8 @@ Historical: wall-clock deadlines for channels and the envelope. Recall has no pe
 
 ## D10 — normalize retained visible rows; uniform only for dangling
 
+**Status (2026-12-09)**: retired with PPR by [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
+
 **Decision**: `W_ij = w_role/Z_i`, where `Z_i` is the sum of role weights over
 the retained visible links actually passed to the solver. A row with `Z_i=0`
 uses the fixed uniform distribution (docs/06 §4).
@@ -132,6 +134,8 @@ same-envelope contract exact. Boundary amplification becomes a measurable
 envelope-quality cost in docs/07 rather than a hidden model mismatch.
 
 ## D11 — maxIter 64, τ 1e-4, error bound 5.7e-4
+
+**Status (2026-12-09)**: retired with PPR by [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
 
 **Decision**: docs/06 §5.
 
@@ -208,6 +212,8 @@ Historical: backdated corrections and the replacement protocol. Not built; INVAL
 
 ## D19 — GDS reproduces retained rows and explicit dangling rows
 
+**Status (2026-12-09)**: retired with PPR and its GDS validation by [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
+
 **Decision**: GDS receives the retained role-weighted links and normalizes
 them exactly as TypeScript does. Only a dangling row is expanded to explicit
 uniform edges. A virtual source node σ carries weights `s_i`. For the
@@ -235,7 +241,7 @@ and creates pressure to loosen thresholds.
 
 ## D21 — Links are real relationship types, seven roles, fixed
 
-**Status (2026-11-29)**: there are eight roles; D58 added `REPLIES_TO` (`packages/protocol/src/link.ts`).
+**Status (2026-12-09)**: there are seven roles: D58 added `REPLIES_TO` and D63 removed `HAS_MEMBER` (`packages/protocol/src/link.ts`).
 
 **Decision**: docs/01 §5.
 
@@ -681,6 +687,8 @@ is what makes the CI gates in docs/07 falsifiable rather than decorative.
 
 ## D48 — source-language Facts and original-query recall are the reversible default
 
+**Status (2026-12-09)**: source-language Facts and original-query recall hold; there is no query embedding since [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
+
 **Decision**: a Fact carries a required, immutable, meaning-bearing
 `content_language` matching `^[a-z]{2,8}(-[a-z0-9]{1,8})*$` in at most 35
 ASCII characters, `mul` for materially multilingual prose or `und` when the
@@ -872,6 +880,8 @@ docs/05 consume as Fact mass; an absent measurement must stay absent.
 
 ## D53 — Fact→Fact relations come from an LLM relation judge that gates the validated write
 
+**Status (2026-12-09)**: holds; the candidates are the claim's same-entity Facts only, the `vec_fact` neighbours left with [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
+
 **Decision**: When an extraction provider is configured, every validated claim of a source is judged (`judge_relations`, prompt `judge-relations.v1.md`) against at most 16 ACTIVE Facts of the writable generation, the union of the Facts that share a MENTIONS Entity with the claim and the top-8 `vec_fact` vector neighbours of the claim's content, deduplicated by Fact id with the entity-shared Facts first (so 16 or more entity-shared Facts leave no room for neighbours) (#265); when the vector channel is unavailable the set falls back to the entity-shared Facts alone and the premise records which of `provider_absent`, `profile_absent` (no EmbeddingProfile node for the configured provider), `embed_failed` or `query_failed` it was; the premise `body_digest` stays a pure function of the fact and its candidates, so the same inputs give the same bytes; the digest-bound premise is persisted once per occurrence in `ExtractionJournalEntry.relations`, the verdict is accepted only when it echoes that digest and covers exactly the candidates, and no Fact of the source is written while a verdict is owed (`relation_judge: pending`). Verdicts apply mechanically: `contrasts` → CONTRASTS new→candidate (both stay ACTIVE), `invalidates` → INVALIDATES new→candidate with `effective_time_utc` = the new Fact's time and never onto a Fact that already invalidates one (`chain_refused`), `duplicate` → the Fact is not written (`duplicate:` operation with `duplicate_of`), confidence below 0.6 → `unrelated`; every decision is recorded in the materialization result in `materialization-state.json`. Vector neighbours come from the `vec_fact_<profileId>` index of the active embedding profile (#265).
 
 **Alternative**: judge inside the extraction claim call; write the Fact first and link afterwards; chain INVALIDATES transitively.
@@ -881,6 +891,8 @@ docs/05 consume as Fact mass; an absent measurement must stay absent.
 **Exhaustion (addendum)**: a pending relation verdict is attempt-bounded like every other stage. When every owed premise of a pipeline has failed `maxAttempts` times (failures in `ExtractionJournalEntry.relations`), the scheduler calls `Store.sealFactRelationOmission`, which records the source's custody content-free in `materialization-state.json` with `result.omitted = "relation_judge_exhausted"` (plus the failure count and the unjudged occurrence keys). No Fact of that source is written — a Fact whose relations were never judged would be exactly the unguessed relation D52 forbids — and the pipeline reads as `relation_judge: "omitted"` (terminal, counted as a failed outcome). Because custody exists, coverage and cutover treat the source like a refused one, so a provider outage during initial catch-up can no longer leave the generation stuck in `catching_up` with `activation_prerequisite_unavailable`. The seal is idempotent and refuses (`relation_omission_premature`) while the budget is not spent.
 
 ## D54 — Embedding lane without graph ledgers (#240)
+
+**Status (2026-12-09)**: retired; there are no embeddings since [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
 
 **Decision**: Neo4j holds only real memory for the embedding lane: `Element:Episode`, `EmbeddingVector`, `Meta` and the rest of the memory labels. The `EmbeddingAttempt` and `Outbox` labels that the lane used as ledgers are gone, together with their `embedding_attempt_id` constraint and `outbox_pending` index; `remember` no longer CREATEs an Outbox row for embedding. Work is discovered by what is missing, not by what was queued: an Episode needs embedding when no `EmbeddingVector {episode_id, profile_id}` exists for the active profile, served by a new composite index on `(episode_id, profile_id)`. Attempt and quarantine state lives in one JSON file, `embedding-state.json` under the runtime root (`ANAMNESIS_RUNTIME_ROOT`), written atomically (`.tmp` then rename) and held in memory only when no path is configured (tests, scripts). Ledger schema v1:
 
@@ -915,6 +927,8 @@ The file is bounded. An entry is deleted once coverage sealed its source for its
 **Trade-off accepted**: `extraction.audit.status {pipeline_id}` answers `unknown` for a pipeline whose entry has been pruned, where it used to return the sealed tasks and decisions from the graph, and every `ExtractionStore` transition on one of its tasks (`retryModelTask`, `cancelModelTask`, `settleModelTask`, `leaseModelTask`) throws `unknown_ModelTask` where a sealed task used to reach the `coverage_frozen` fence; both answers refuse the retry, and the scheduler only ever transitions tasks of a pipeline it has just read. Operators who need the history of a sealed pipeline read the audit log for its `pipeline_id`. The journal keeps an entry per pipeline in flight: a sealed omission keeps its entry only until both coverage partitions pass its source (the single tombstone-free rule), so the file size follows in-flight work, not the failure history. The migration refuses to run while a generation's two coverage cursors disagree (`check_coverage`): with no seeding, the lagging partition could neither read the deleted ledgers nor recreate the task behind the leading partition's fence; the previous daemon build reconciles the cursors from the ledgers first.
 
 ## D56 — Raw archive as collection SSOT, Episodes as provenance only, Fact-first recall, windowed extraction (#G1)
+
+**Status (2026-12-09)**: holds except the Fact embedding lane and vector channel, removed by [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09). Fact-first recall is Fact BM25.
 
 **Date**: 2026-10-11
 
@@ -1096,6 +1110,8 @@ recall remain later work.
 
 ## D60 — Production Facts come only from extraction
 
+**Status (2026-12-09)**: ConductingArc and its probes were removed by [D63](#d63--no-embeddings-no-ppr-no-community-kind-2026-12-09).
+
 **Date**: 2026-11-28
 
 **Decision**: Remove the D50 shadow adjudicator, its proposal and review
@@ -1169,3 +1185,33 @@ recorded before schema 2 refuses readiness on legacy receipt-family nodes or
 old-format Hits (the production census found none); the check runs once, and a
 store recorded at schema 2 starts without rescanning. Keep the existing archive
 format.
+
+## D63 — No embeddings, no PPR, no Community kind (2026-12-09)
+
+**Decision**: Remove Fact embeddings (provider, lane, ledger, `embedding.*`
+RPCs, the `vec_fact` indexes and the vector recall channel), Personalized
+PageRank with its ConductingArc cache, `graph.envelope` and the GDS solver
+validation, and the writer-less `Community` kind, `mapping` and
+`synthesis` schemas and `HAS_MEMBER` role. Recall fuses Episode exact-ID,
+BM25 and session channels with Fact BM25. The relation judge compares a claim
+with its same-entity Facts only.
+
+**Alternative**: keep them dormant until an evaluation asks for them.
+
+**Reason**: none ran in production. Facts were never served there, so PPR
+never ran; no embedding server is left; nothing wrote a Community. Yet every
+Episode and link write paid for ConductingArc rows, and the code, tests and
+documents for these paths were a large share of the repository. Recall quality
+is decided against the 2026-11-29 BM25 baseline instead, and a removed
+mechanism comes back only with an evaluation that shows it beats that baseline.
+
+**Migration**: `Store.init` drops the vector indexes on `Embedding_*` labels
+and the ConductingArc, embedding and `HAS_MEMBER` constraints, deletes
+ConductingArc, ConductingArcCoverage, EmbeddingVector and EmbeddingProfile
+nodes in batches, and removes `Meta.conducting_arc_ready` and
+`conducting_arc_revision`. The backup authority snapshot keeps its format
+(its link digest still labels non-provenance rows `ConductingArc`) and the
+archive manifest keeps its empty embedding fields, so archives written before
+D63 still verify. `status` loses `workers.embedding`, `outbox_pending` and
+`capabilities.embeddings`; recall diagnostics lose `vector_reason`,
+`embedding_profile_id` and `ppr_used`.

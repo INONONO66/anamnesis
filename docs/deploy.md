@@ -73,14 +73,11 @@ The reference layout in the next section is kept for history; since 2026-09-25 t
  ┌────────────────────────────┐   https 443     ┌──────────────────────────────────────────┐
  │ token-hub (llm-gateway)    │◄────────────────┤ anamnesis.service   LLM_BASE_URL=        │
  │  token-hub.ino.internal    │  own client key │   https://token-hub.ino.internal         │
- └────────────────────────────┘                 │ anamnesis-embed.service  127.0.0.1:18081 │
-                                                │   llama-server + bge-m3 gguf (local)     │
-                                                │ anamnesis-backup.timer → /mnt/data mirror│
+ └────────────────────────────┘                 │ anamnesis-backup.timer → /mnt/data mirror│
                                                 └──────────────────────────────────────────┘
 ```
 
 - **LLM**: a dedicated client key (label `anamnesis-production`, allowed model `claude-haiku-4-5-20251001`) issued through the platform hub admin API (`POST /admin/client-keys` on `127.0.0.1:19081`, admin token at `/run/token-hub-production-hub/token-hub-admin`, root only). The LXC trusts the hub's self-signed cert via `/etc/anamnesis/platform-ca.crt` (`0644`) and `/etc/systemd/system/anamnesis.service.d/platform-ca.conf` (`Environment=NODE_EXTRA_CA_CERTS=/etc/anamnesis/platform-ca.crt`); `/etc/hosts` maps `token-hub.ino.internal` to `10.10.10.10`. Usage per key is visible in the hub's `/admin/client-keys` `usage` block.
-- **Embeddings**: `/opt/llama/bin/llama-server` (same build as inonono, `0.4.1-dev b11063`) with the identical gguf (verify sha256), unit `/etc/systemd/system/anamnesis-embed.service` running as `anamnesis` on `127.0.0.1:18081`, `-t 6`. Compatibility check: cosine of the same text against the old server was 0.9998, dims 1024.
 - **Tunnel**: `anamnesis-tunnel.service` is disabled and `anamnesis.service` no longer lists it in `After=`/`Wants=`. The tunnel key stays only for the optional remote backup mirror.
 - **Data on `/mnt/data`** (PVE `bulk` zfs subvol mounted as `mp0`): `hub/vault-files` (883,240 files, the sealed vault originals), `anamnesis/backups` (old inonono mirror), `sources/{codex-sessions,claude-projects}`. Everything owned by `anamnesis`. Copy with `rsync -aH --partial` and compare `find -type f | wc -l` per dataset before cutting over.
 - **Loading data**: clients load a cleaned corpus with `anamnesis-ops load` over the TCP listener ([Loading a cleaned corpus](#loading-a-cleaned-corpus)); there are no ingest units on the guest.
@@ -147,7 +144,7 @@ The secret-free first-ingest evidence at revision `2525ea4` recorded **32 episod
 When the PVE guest is unavailable the same artifacts run directly on inonono, where token-hub, llama-server and the backup disk already live. Differences from the guest layout, all expressed through configuration:
 
 - Compose project `anamnesis-prod` (`COMPOSE_PROJECT_NAME` in `/opt/anamnesis/.env`, Bolt on `127.0.0.1:7688`) so the legacy `anamnesis-neo4j-1` container is never touched; `ANAMNESIS_NEO4J_CONTAINER=anamnesis-prod-neo4j-1`.
-- No `anamnesis-tunnel.service`: `ANAMNESIS_LLM_BASE_URL` / `ANAMNESIS_EMBEDDING_BASE_URL` point at the loopback ports directly; drop the tunnel lines from `anamnesis.service`.
+- No `anamnesis-tunnel.service`: `ANAMNESIS_LLM_BASE_URL` points at the loopback port directly; drop the tunnel lines from `anamnesis.service`.
 - Objects on the data disk: `ANAMNESIS_OBJECTS_ROOT=/mnt/data/anamnesis/prod/objects` (add it to `ReadWritePaths`).
 - `backup.sh` rsyncs to the local user over ssh with a `restrict,command="rsync --server ..."` key so the archive lands under `/mnt/data/anamnesis/backups/pve-vm/` unchanged.
 - Clients' `ANAMNESIS_RPC_TCP` is the host's own tailnet address.
@@ -222,6 +219,6 @@ If loading fails, leave the graph stopped, preserve the failed volume state for 
 
 1. Start Neo4j with empty named volumes and run `bun run migrate`.
 2. Re-send the originals. For a cleaned corpus, run `anamnesis-ops load` again with a fresh state directory ([Loading a cleaned corpus](#loading-a-cleaned-corpus)). The daemon writes no journal, so `EpisodeJournal` replay applies only where an embedding caller wrote one: point an `EpisodeJournal` at that directory, create and initialize an `Engine`, then call `await journal.replay(engine)`.
-3. Start the daemon with its extraction and embedding providers. The extraction scheduler regenerates facts, entities and links, and the embedding lane regenerates Fact vectors.
+3. Start the daemon with its extraction provider. The extraction scheduler regenerates facts, entities and links.
 
 Both paths use the normal `Engine.remember` path. Existing origin, element ID, and payload hash constraints make a repeat safe and idempotent. Prefer `restore` from a verified dump when one exists. Re-sending is the fallback for the window before the first backup, and it can't recover Hit-ledger state, only originals.

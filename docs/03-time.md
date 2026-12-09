@@ -63,13 +63,9 @@ provenance and never supply or shift a Fact's event time or its visibility at
 ### The DERIVED_FROM exception — provenance only
 
 A backdated Fact (the move in §1) is visible at T = 2020 while its source
-Episode (2026) is not. Two rules diverge here.
-
-- **Provenance assembly**: an allowed source Episode **is attached.** Its
-  later event time alone is not a reason to hide the citation. It is
-  marked `provenance.derived_from[].visible_at_T = false`.
-- **PPR conduction**: `visible(Link)` is false, so it **does not conduct.**
-  Spreading inside snapshot(T) never leaks into future Episodes.
+Episode (2026) is not. Provenance assembly attaches an allowed source Episode
+anyway: its later event time alone is not a reason to hide the citation. It is
+marked `provenance.derived_from[].visible_at_T = false`.
 
 The exception is temporal, never a policy bypass. A denied source cannot
 support a visible derived result; reject the whole affected Fact, rather than
@@ -158,14 +154,11 @@ source attribution.
 
 ## 7. Where the predicates run
 
-`valid(T)`, including `known_by`, is applied at the candidate stage: every
-Fact channel (BM25, vector) and every Episode channel filters on it, so a Fact
-with an effective known INVALIDATES at T never enters the candidate set and
-never seeds PPR. Source policy is not a channel predicate for Facts: a Fact
-whose source Episode is denied can still be a candidate and a seed, and is
-dropped at assembly. The PPR graph is built from the generation's arcs without
-re-checking peer validity, so an invalidated Fact can still be a graph peer
-that carries mass between seeds. It's never a seed and never a result.
+`valid(T)`, including `known_by`, is applied at the candidate stage: the Fact
+BM25 channel and every Episode channel filter on it, so a Fact with an
+effective known INVALIDATES at T never enters the candidate set. Source policy
+is not a channel predicate for Facts: a Fact whose source Episode is denied can
+still be a candidate, and is dropped at assembly.
 
 Validity is checked again at assembly. When an invalidating Fact is served,
 the Facts it invalidates are attached under `provenance.supersedes` (at most

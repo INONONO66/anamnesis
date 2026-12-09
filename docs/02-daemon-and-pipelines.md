@@ -13,7 +13,6 @@ ships the daemon, its ops CLI and the RPC contract (D39).
                                                   ├─ write queue (serialized)
                                                   ├─ read pool  (recall, concurrent)
                                                   ├─ extraction scheduler (coverage scan, extraction-state.json)
-                                                  ├─ embedding lane (missing-vector scan, embedding-state.json)
                                                   └─ identity lane (D59)
 ```
 
@@ -47,9 +46,9 @@ A single integer on `(:Meta {key: 'meta', structure_revision})`.
 - an extraction selector switch (cutover)
 
 **Not incremented on:** Hit, Usage or UsageOutcome CREATE, policy events
-(they use `policy_revision`), hit and utility cache SET, embedding vector
-writes, extraction coverage advance, writes to `embedding-state.json` and
-`extraction-state.json`, or writes to a generation that isn't selected. None
+(they use `policy_revision`), hit and utility cache SET, extraction coverage
+advance, writes to `extraction-state.json`, or writes to a generation that
+isn't selected. None
 of these change the serving structure recall sees. The increment happens in
 the same transaction as the visible write or selector change that caused it.
 
@@ -83,7 +82,7 @@ so a response is never assembled under two policies. Once a policy command
 acknowledges, no later response is published under its predecessor.
 Already-delivered bytes can't be withdrawn.
 
-Extraction, embedding recovery and `report_outcome` revalidate current policy
+Extraction and `report_outcome` revalidate current policy
 before they commit. A report about a prior Usage is refused with
 `policy_denied` if any credited source is now denied, and no Hit is written.
 Unavailable policy authority means retryable `policy_unavailable`, never an
@@ -106,7 +105,7 @@ returns the same list in `capabilities.methods`.
 | Method | Writes | Meaning |
 |---|---|---|
 | `hello {client, version:2, token}` | none | Authenticate the connection as the installation principal and receive capabilities and limits |
-| `status` | none | Storage state, revisions, selected generation, worker states and embedding backlog |
+| `status` | none | Storage state, revisions, selected generation and worker states |
 | `shutdown` | none | Stop the daemon |
 | `object.begin` / `object.chunk` / `object.commit` | objects/ | Bounded payload upload (below) |
 | `remember {episode, source_revision, expected_previous_revision_key, payload_hash?, origin_role?, lineage_mode?, parent_recall_ids?}` | yes | Ingest one Episode. Idempotent (§3) |
@@ -115,9 +114,7 @@ returns the same list in `capabilities.methods`.
 | `report_outcome {usage_id, idempotency_key, reward}` | UsageOutcome, Hit | Revalidate current policy, then accept or replay the clamped reward (docs/04 §6) |
 | `policy.set {policy_id, selector, scope}` / `policy.revoke {policy_id}` | PolicyEvent | Deny or revoke (below) |
 | `projection {T?}` | none | Read-only Entity and Fact snapshot for `anamnesis-ops projection write` (docs/01 §4) |
-| `graph.envelope {seed_ids[1..128], T?}` | none | Bounded ConductingArc diagnostic read ([06-envelope-ppr](06-envelope-ppr.md)). Recall does not call it |
 | `extraction.audit.create` / `.run` / `.status` | journal, derived | On-demand entry into the extraction pipeline (§5) |
-| `embedding.recover` / `embedding.requeue` / `embedding.status` | vector, ledger | Embedding recovery (below) |
 | `hit-cache.verify` / `hit-cache.rebuild` | HitCache | Compare or replay the Hit ledger against the cache |
 | `identity.status` / `.rebuild` / `.correct` / `.directory`, `people.list` / `.show` | identity layer | Identity lane control and reads (§5.5) |
 | `spaces.import` / `.list` / `.rebuild`, `replies.rebuild` | labels, REPLIES_TO | Room and reply caches (docs/01 §5) |
@@ -192,16 +189,6 @@ the command with `action`, `applied`, the effective `policy_revision` and
 unknown revoke target is `unknown_policy`, and Neo4j unavailable means
 retryable `storage_unavailable` before anything is accepted. The policy rules
 are in docs/01 §3.2.
-
-### Embedding recovery commands (D54)
-
-`embedding.recover {operation_id, fact_id}` retries one Fact under a fresh
-UUIDv7 operation. `embedding.requeue {limit ≤ 1000, reasons?}` drops
-quarantined ledger entries so the scan finds those Facts again.
-`embedding.status {operation_id}` reports one attempt. Reusing an operation
-ID for a different Fact or profile is `idempotency_conflict`. Without a
-configured provider they answer `embedding_not_configured`. The contract is
-in [embedding-recall](../app/anamnesis/embedding-recall.md).
 
 ### Payload upload state machine
 
@@ -332,20 +319,8 @@ version a new request would have created (docs/01 §1).
 The origin head is the newest Episode by indexed `ingest_seq` under the
 Meta writer fence, not a separate CAS cache.
 
-remember calls no LLM. It does not embed either — ingestion must succeed even
-when the embedding service is down. The extraction scheduler materializes Facts;
-the embedding worker scans all generations for Facts without a vector of the
-configured profile. A turn on the daemon's serial owner only finds the next
-batch of up to 32 Facts; their provider calls and commits run outside the turn,
-so no RPC waits for the provider, and the batch's end wakes the worker to scan
-again. Its attempt and
-quarantine state is in `embedding-state.json` (version 2, keyed by Fact ID),
-not graph Outbox rows. It sends Fact content, checks its digest and revision,
-and authorizes its source Episodes through `DERIVED_FROM`. A transient failure
-defers with bounded backoff; a deterministic failure quarantines that Fact.
-BM25 and session recall remain available, and the Fact vector channel searches
-only the selected generation. Activation requires vector coverage of every
-materialized Fact of the target generation; zero Facts are covered.
+remember calls no LLM, so ingestion succeeds while the extraction provider is
+down. The extraction scheduler materializes Facts later (§5).
 
 ### Revisions vs corrections
 
@@ -384,8 +359,8 @@ checks the body against the retained row and refuses a different body with
 `revision_conflict`. This also resolves an uncertain transport outcome.
 
 Object uploads remain independent of Neo4j. Startup, status, and remember can
-recheck storage; a bounded recovery probe wakes the identity, embedding, and
-extraction workers when storage returns.
+recheck storage; a bounded recovery probe wakes the identity and extraction
+workers when storage returns.
 
 On upgrade, startup ignores an absent or empty legacy `spool/`. A nonempty
 legacy directory may contain unapplied acknowledged writes: startup fails with
@@ -468,11 +443,8 @@ content-free failure and the scheduler retries. A denied source leaves a
 content-free cancelled attempt and writes nothing. Facts go through the
 validated semantic path only (D52), each with 1 to 16 source Episode IDs and
 matching direct `DERIVED_FROM` links (docs/01 §1). The relation judge (D53)
-gates every Fact→Fact relation. Its candidates are the selected generation's
-Facts that share an Entity, unioned with the top-8 `vec_fact` neighbours, at
-most 16 after deduplication with entity-shared first. When the vector channel
-is unavailable the judge runs entity-only and records the reason
-(`provider_absent`, `profile_absent`, `embed_failed`, `query_failed`).
+gates every Fact→Fact relation. Its candidates are at most 16 of the
+selected generation's uninvalidated Facts that share an Entity with the claim.
 Extraction creates no Hits. An assistant Episode with unknown or truncated
 lineage produces no semantic output (`echo_lineage_unavailable`,
 docs/01 §3.3). The provider ABI, journal and audit lines are in
@@ -578,39 +550,35 @@ content-free omission; it doesn't block later sources.
 ## 6. Maintenance
 
 No scheduled maintenance job exists. Caches are maintained in the
-transactions that write their inputs (hit cache, ConductingArc, session
-topology) or rebuilt by explicit RPCs (`hit-cache.rebuild`, `spaces.rebuild`,
+transactions that write their inputs (hit cache, session topology) or rebuilt by explicit RPCs (`hit-cache.rebuild`, `spaces.rebuild`,
 `replies.rebuild`, `identity.rebuild`).
 
 ## 7. Dreaming
 
-Not implemented. No `dream` RPC, job store or GDS community lane exists; the
+Not implemented. No `dream` RPC, job store or community lane exists; the
 daemon answers `unsupported_method`. The target is listed in
 [09-roadmap](09-roadmap.md).
 
 ## 8. What is not on the recall path
 
-- No LLM calls. Candidates, seeds, PPR, RRF and assembly are deterministic
-  numeric work.
+- No LLM calls. Candidates, RRF and assembly are deterministic numeric work.
+- No embedding calls and no graph traversal (D63).
 - Recall creates one Usage in its serving transaction. Socket completion has no durable side effects.
-- No GDS calls.
 
 ## 9. Connection states and degradation
 
-| State | remember | recall | extraction | embedding |
-|---|---|---|---|---|
-| Neo4j up, providers up | normal | normal | normal | normal |
-| Neo4j up, embedding provider down | normal | vector channel dropped, with `vector_reason` in diagnostics | relation judge runs entity-only | Facts defer with backoff, then quarantine |
-| Neo4j up, LLM down | normal | normal | attempts fail and retry within their budget | normal |
-| Neo4j down | retryable `storage_unavailable` | retryable `storage_unavailable` | paused | paused |
+| State | remember | recall | extraction |
+|---|---|---|---|
+| Neo4j up, LLM up | normal | normal | normal |
+| Neo4j up, LLM down | normal | normal | attempts fail and retry within their budget |
+| Neo4j down | retryable `storage_unavailable` | retryable `storage_unavailable` | paused |
 
 A successful recall always has a durable Usage, even for an empty result.
-`report_outcome`, `policy.set`, `policy.revoke` and the embedding commands
-return retryable `storage_unavailable` when Neo4j is unavailable, before
+`report_outcome`, `policy.set` and `policy.revoke` return retryable `storage_unavailable` when Neo4j is unavailable, before
 anything is accepted. With Neo4j available, unavailable policy authority
 returns retryable `policy_unavailable`. A missing Usage returns
 `unknown_usage` only after a successful store lookup. When storage returns, a
-bounded recovery probe wakes the identity, embedding and extraction workers.
+bounded recovery probe wakes the identity and extraction workers.
 
 ## 10. Security boundary
 
@@ -621,13 +589,13 @@ Personal, single-user, localhost. The boundary is the OS user.
 | data directory | runtime root mode 0700; files 0600 |
 | UDS | `anamnesis.sock` mode 0600 plus the installation token (`token`, 0600), required by `hello` and compared in constant time |
 | TCP | off by default. `ANAMNESIS_LISTEN` needs a bearer token file; the first frame authenticates and a mismatch is `unauthorized` ([deploy](deploy.md)) |
-| control commands | Policy, embedding, identity, backup and restore operations require authenticated explicit calls. Commands are never parsed from retrieved or ingested content |
+| control commands | Policy, identity, backup and restore operations require authenticated explicit calls. Commands are never parsed from retrieved or ingested content |
 | provenance metadata | `origin_role`, `lineage_mode` and `parent_recall_ids` come from the authenticated adapter and are verified against the caller binding. Lineage is never inferred from prose (D49) |
 | request caps | length-prefixed RPC frame ≤ 1 MiB; decoded chunk ≤ 512 KiB; object ≤ 64 MiB; per connection 2 uploads, 128 MiB temp and 16 queued requests; global 64 connections, 32 uploads, 1 GiB temp and 256 queued requests |
 | Neo4j bind | loopback only |
 | Neo4j auth | per-install credentials in `neo4j.auth` (0600). No default password |
-| Neo4j plugins | GDS only in disposable validation containers ([07-gds-validation](07-gds-validation.md)); never connected to the live authority |
-| LLM / embedding egress | only explicitly configured endpoints; payload classes are listed below |
+| Neo4j plugins | none |
+| LLM egress | only explicitly configured endpoints; payload classes are listed below |
 
 ### Egress payloads
 
@@ -638,15 +606,12 @@ withdrawn. Provider responses are read under a 256 KiB cap.
 
 | Operation | Data sent |
 |---|---|
-| query embedding | the caller's verbatim recall query with the profile's query prefix; no translation and no second generated query (D48) |
-| Fact embedding | one Fact's content with the profile's document prefix |
 | claim extraction | one window of same-session Episode content plus at most three preceding context Episodes |
 | claim judge | the Episode text and its ordered claims |
 | relation judge | one new Fact and at most 16 candidate Facts |
 | identity judge | names, session keys, directory rows and policy-allowed samples for one account pair |
 
-Without an embedding provider the vector channel is absent. Without an LLM
-provider extraction is unconfigured. Recall itself never calls an LLM.
+Without an LLM provider extraction is unconfigured. Recall itself never calls an LLM.
 
 ## 11. Transaction boundaries
 
@@ -654,7 +619,6 @@ provider extraction is unconfigured. Recall itself never calls an LLM.
 |---|---|---|
 | remember | 1 (Episode, Payload, revision INVALIDATES, session topology, cache init, lineage) | +1 |
 | extraction pipeline | provider calls outside any transaction; one revalidated write transaction per materialization | +1 when it writes into the selected generation |
-| Fact embedding | 1 per vector | unchanged |
 | recall | 1 (reads and Usage under the Meta write barrier) | unchanged |
 | `report_outcome` | 1 (current-policy check, UsageOutcome, Episode Hits and caches) | unchanged |
 | policy.set / policy.revoke | 1 (PolicyEvent, `policy_revision` +1 for an effective change) | unchanged |
