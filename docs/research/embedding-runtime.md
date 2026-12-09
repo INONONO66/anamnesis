@@ -97,9 +97,9 @@ of a kilotoken input on this host costs seconds, not milliseconds.
 - Retrieval quality, and any Q8_0 versus FP16 parity claim.
 
 Those belong to the trigger-gated M4 and M5 qualification packages described
-in [07-gds-validation §7](../07-gds-validation.md), which run only if a CPU
-embedding worker or a vector-index cutover is actually proposed for
-production.
+in docs/07-gds-validation §7, which run only if a CPU embedding worker or a
+vector-index cutover is actually proposed for production. D63 removed that
+document together with every embedding path.
 
 ## Cleanup
 
