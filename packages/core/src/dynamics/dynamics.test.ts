@@ -20,8 +20,8 @@ describe("ranking", () => {
     expect(attributeOutcome([{ sources: ["E1"] }]).get("E1")).toBe(1);
   });
   test("RRF redistributes absent lists", () => {
-    expect(normalizedRrf({ vector: [{ id: "x" }] }, "x")).toBeCloseTo(1 / 61);
-    expect(normalizedRrf({ vector: [{ id: "x" }], bm25: [] }, "x")).toBeCloseTo(1 / 61);
+    expect(normalizedRrf({ bm25: [{ id: "x" }] }, "x")).toBeCloseTo(1 / 61);
+    expect(normalizedRrf({ bm25: [{ id: "x" }], session: [] }, "x")).toBeCloseTo(1 / 61);
   });
 });
 
