@@ -6,12 +6,11 @@ import { Engine, envConfig, type EngineOptions } from "@anamnesis/core";
 import { JevGate, OpenAiChatExtractionProvider } from "@anamnesis/core";
 import { ExtractionScheduler, type ExtractionScope, type ExtractionTurn } from "@anamnesis/core";
 import { EmptyClaimJudgeProvider, PacedExtractionProvider } from "@anamnesis/core";
-import { OpenAiEmbeddingProvider } from "@anamnesis/core";
 import { elementDigest, verifyLineageRetry, verifyEpisodeLineage } from "@anamnesis/core";
 import { ExtractionAuditError, parseEpisodeLineage } from "@anamnesis/protocol";
 import type { CreateExtractionPipeline, RunExtractionPipeline } from "@anamnesis/protocol";
 import type { InstallationContext } from "@anamnesis/core";
-import type { RpcPolicySetParams, RpcPolicyRevokeParams, RpcRecallParams, RpcProjectionParams, RpcReportOutcomeParams, RpcEmbeddingRecoverParams, RpcEmbeddingRequeueParams } from "@anamnesis/protocol";
+import type { RpcPolicySetParams, RpcPolicyRevokeParams, RpcRecallParams, RpcProjectionParams, RpcReportOutcomeParams } from "@anamnesis/protocol";
 import { RPC_LIMITS, RPC_METHODS, RpcRememberParams, type RpcCapabilities, type RpcCommittedResult, type RpcRememberBatchResult, type RpcExtractionPacing, type RpcStatusResult, type RpcWorkersStatus } from "@anamnesis/protocol";
 import { EXTRACTION_PACING_DEFAULTS, hasCode, identityOwners, loadProviderConfig, syncDirectory, type ExtractionPacingConfig, type Installation } from "./config.ts";
 import { Uploads, type UploadLifecycle } from "./objects.ts";
@@ -30,7 +29,7 @@ import { canonical, sha256 } from "./archive-manifest.ts";
 
 function digest(params: RpcRememberParams): string { return sha256(canonical({ digest_version: 1, params })); }
 
-export const capabilities: RpcCapabilities = { methods: [...RPC_METHODS], recall: true, policy: true, extraction: false, embeddings: false, projection: true, writer_fence: "database" };
+export const capabilities: RpcCapabilities = { methods: [...RPC_METHODS], recall: true, policy: true, extraction: false, projection: true, writer_fence: "database" };
 type StoredEpisode = {
   id: string; schema: string; time_value: string; time_precision: string;
   content: string; mass: number; properties: string;
@@ -53,12 +52,7 @@ export interface RuntimeAuthorityOptions {
   authorityAdapter?: TrustedAuthorityAdapter;
 }
 /** Background lanes the daemon's single writer interleaves with requests. */
-export type BackgroundLane = "recovery" | "embedding" | "extraction" | "identity";
-/** Outcome of one embedding turn. "stalled" keeps the wake pending for the next storage recovery; "waiting": a batch is
- * embedding off the serial slot and its end wakes the lane again. */
-export type EmbeddingTurn = "more" | "idle" | "stalled" | "waiting";
-/** Facts per embedding batch: one discovery scan inside the serial turn, then provider calls and commits outside it. */
-const EMBEDDING_BATCH = 32;
+export type BackgroundLane = "recovery" | "extraction" | "identity";
 
 export class Runtime {
   readonly capabilities: RpcCapabilities;
@@ -70,8 +64,7 @@ export class Runtime {
     let scope: ExtractionScope | undefined;
     let pacing = EXTRACTION_PACING_DEFAULTS;
     let extractionEnabled = true;
-    if (process.env["ANAMNESIS_LLM_BASE_URL"] !== undefined || process.env["ANAMNESIS_EMBEDDING_BASE_URL"] !== undefined ||
-      process.env["ANAMNESIS_EXTRACTION_LANE"] !== undefined ||
+    if (process.env["ANAMNESIS_LLM_BASE_URL"] !== undefined || process.env["ANAMNESIS_EXTRACTION_LANE"] !== undefined ||
       process.env["ANAMNESIS_EXTRACTION_GATE"] === "jev") {
       const config = await loadProviderConfig();
       extractionEnabled = config.extractionLane === "on";
@@ -86,13 +79,6 @@ export class Runtime {
         });
       }
       if (config.gate.kind === "jev" && providers.extractionProvider) gate = await JevGate.create({ keyFile: config.gate.keyFile });
-      if (config.embedding) {
-        const { model, dimensions, baseUrl } = config.embedding;
-        // Configuration identity only; an alias does not attest immutable server weights.
-        const profile = { model, dimensions, model_incarnation: sha256(JSON.stringify([baseUrl, model, dimensions])),
-          document_prefix: "", query_prefix: "", max_input_bytes: 65536, norm: "unit_l2" as const, norm_tolerance: 0.01 };
-        providers.embeddingProvider = new OpenAiEmbeddingProvider({ ...config.embedding, profile, timeoutMs: 30000 });
-      }
     }
     return new Runtime(installation, scheduleBackground, uploadLifecycle, authorityOptions, providers, pacing, gate, gateThreshold, scope, extractionEnabled);
   }
@@ -107,10 +93,6 @@ export class Runtime {
   private initialized = false;
   private available = false;
   private backgroundStopped = false;
-  private readonly embedding = { requested: false, drained_total: 0, quarantined_total: 0, last_error: null as string | null };
-  /** The batch embedding off the serial slot, and a failure it hands back to the next turn so the lane reports it. */
-  private embeddingBatch: Promise<void> | undefined;
-  private embeddingFailure: unknown;
   /** Present only with an extraction provider; the lane is otherwise never scheduled and reports unconfigured. */
   private readonly extraction: ExtractionScheduler | undefined;
   /** Wraps the configured provider so every model call (scheduler and audit RPCs alike) is metered; present with `extraction`. */
@@ -124,21 +106,20 @@ export class Runtime {
     const unpaced = { ...envConfig(), ...providers, tokenizers: loadTokenizers(), objectsRoot: join(installation.root, "objects") };
     this.pacer = unpaced.extractionProvider && new PacedExtractionProvider(unpaced.extractionProvider, { minIntervalMs: pacing.minIntervalMs, jitterFraction: pacing.jitterFraction });
     const config = this.pacer ? { ...unpaced, extractionProvider: new EmptyClaimJudgeProvider(this.pacer) } : unpaced;
-    this.capabilities = { ...capabilities, extraction: extractionEnabled && !!config.extractionProvider, embeddings: !!config.embeddingProvider };
+    this.capabilities = { ...capabilities, extraction: extractionEnabled && !!config.extractionProvider };
     // Same bounded deadlines as the reader: with defaults (30 s connect, 60 s acquisition) a background lane meeting a
     // dead Bolt endpoint held the serial dispatch slot past the 30 s socket idle deadline and dropped queued RPCs.
     const writer = neo4j.driver(config.uri, neo4j.auth.basic(config.user, config.password), {
       disableLosslessIntegers: true, connectionTimeout: 1000, connectionAcquisitionTimeout: 1500, maxTransactionRetryTime: 0,
     });
-    // Attempt/quarantine state is an operational ledger on disk, never graph rows; Neo4j holds only memory.
-    this.engine = new Engine({ ...config, driver: writer, embeddingLedgerPath: join(installation.root, "embedding-state.json"),
+    // Pipeline bookkeeping is an operational ledger on disk, never graph rows; Neo4j holds only memory.
+    this.engine = new Engine({ ...config, driver: writer,
       extractionJournalPath: join(installation.root, "extraction-state.json"),
       materializationStatePath: join(installation.root, "materialization-state.json"), audit: (event, fields) => logEvent("info", event, fields) });
     this.extraction = extractionEnabled && config.extractionProvider ? new ExtractionScheduler(this.engine, { provider: config.extractionProvider, gate: this.gate,
       gateThreshold: this.gate ? this.gateThreshold : undefined, scope: this.scope, maxInFlight: pacing.maxInFlight,
       context: Object.freeze({ principal: "installation", client_binding: randomUUID() }),
-      // A settled pipeline may have materialized Facts, and Facts are the embedding lane's input (D56): wake both lanes.
-      read: (query, params) => this.read(query, params), wake: () => { this.wakeExtraction(); this.wakeEmbedding(); } }) : undefined;
+      read: (query, params) => this.read(query, params), wake: () => this.wakeExtraction() }) : undefined;
     this.identityRuntime = new IdentityRuntime({ engine: this.engine, provider: config.extractionProvider, owners: identityOwners(),
       requireStorage: () => this.requireStorage(),
       schedule: () => { if (this.available && !this.backgroundStopped) this.scheduleBackground("identity"); } });
@@ -194,7 +175,7 @@ export class Runtime {
       const recovered = !this.available;
       this.available = true;
       this.recovery.disarm();
-      if (recovered) { this.wakeEmbedding(); this.wakeExtraction(); this.identityRuntime.wake(); }
+      if (recovered) { this.wakeExtraction(); this.identityRuntime.wake(); }
       return rows[0]?.e ?? undefined;
     } catch (error) {
       if (!storageUnavailable(error)) throw error;
@@ -281,7 +262,7 @@ export class Runtime {
       const result = await runtimeTimed("engine.remember", () => this.engine.remember({ ...params.episode, source_revision: params.source_revision,
         expected_previous_revision_key: params.expected_previous_revision_key, ...payload }, lineage));
       if (result.created && result.ingest_seq !== undefined) {
-        this.wakeEmbedding(); this.wakeExtraction(); this.identityRuntime.wake();
+        this.wakeExtraction(); this.identityRuntime.wake();
         return { state: "committed", ...identity, id: result.id, created: true, ingest_seq: result.ingest_seq };
       }
       const row = (await this.read<{ e: StoredEpisode }>("MATCH (e:Element:Episode {revision_key:$key}) RETURN properties(e) AS e", { key }))[0]?.e;
@@ -289,39 +270,6 @@ export class Runtime {
       return this.rememberExisting(row, params, identity);
     } catch (error) {
       if (storageUnavailable(error)) this.markUnavailable();
-      throw error;
-    }
-  }
-  private wakeEmbedding(): void {
-    if (!this.capabilities.embeddings) return; // Unconfigured: the worker is never scheduled and never reports.
-    this.embedding.requested = true;
-    if (this.available && !this.backgroundStopped) this.scheduleBackground("embedding");
-  }
-  /** Called only by the daemon's serial owner, never from a second writer. The owner alternates a background turn with
-   * a queued request, so the turn's length bounds RPC latency during a backlog: the turn only finds the next batch of
-   * Facts, and their provider calls run outside it (a turn that awaited the provider held `status` past the client
-   * deadline). A failed batch is rethrown by the next turn, so the daemon logs it and handles ownership loss. */
-  async embeddingTurn(): Promise<EmbeddingTurn> {
-    if (this.embeddingFailure !== undefined) { const failure = this.embeddingFailure; this.embeddingFailure = undefined; throw failure; }
-    if (this.backgroundStopped || !this.available) return "stalled";
-    if (this.embeddingBatch) return "waiting";
-    if (!this.embedding.requested) return "idle";
-    // Consume the request before working: a remember committing mid-turn re-arms the lane, and that wake must survive
-    // this turn's outcome. Clearing the flag at the end instead dropped such a wake once turns embedded one entry
-    // each: the lane reported idle with the new entry still queued, and nothing retried it until the next commit.
-    this.embedding.requested = false;
-    try {
-      await this.installation.assertOwned();
-      const rows = await this.read<{ epoch: number }>("MATCH (m:Meta {key:'meta'}) RETURN m.writer_epoch AS epoch");
-      if (rows[0]?.epoch !== this.epoch) throw new RpcFault("ownership_lost", "database writer epoch changed");
-      const due = await runtimeTimed("engine.dueEmbeddings", () => this.engine.dueEmbeddings(EMBEDDING_BATCH));
-      if (due === null) return "idle";
-      if (due.length === 0) { this.embedding.last_error = null; return this.embedding.requested ? "more" : "idle"; }
-      this.embeddingBatch = this.embedBatch(due);
-      return "waiting";
-    } catch (error) {
-      if (storageUnavailable(error)) { this.markUnavailable(); this.embedding.requested = true; return "stalled"; } // Recovery re-schedules the pending wake.
-      this.embedding.last_error = String(error).slice(0, 512);
       throw error;
     }
   }
@@ -361,54 +309,22 @@ export class Runtime {
       throw error;
     }
   }
-  private workers(pendingOutbox: number | null): RpcWorkersStatus {
-    const { drained_total, quarantined_total, last_error } = this.embedding;
-    const extraction = this.extraction && this.pacer ? { ...this.extraction.status(), pacing: this.pacingStatus(this.pacer) } : { state: "unconfigured" as const };
-    return { embedding: { pending: pendingOutbox, drained_total, quarantined_total, last_error }, extraction };
+  private workers(): RpcWorkersStatus {
+    return { extraction: this.extraction && this.pacer ? { ...this.extraction.status(), pacing: this.pacingStatus(this.pacer) } : { state: "unconfigured" } };
   }
   private pacingStatus(pacer: PacedExtractionProvider): RpcExtractionPacing {
     const { calls_total, waited_total_ms } = pacer.stats();
     const { maxInFlight: max_in_flight, minIntervalMs: min_interval_ms, jitterFraction: jitter_fraction } = this.pacing;
     return { max_in_flight, min_interval_ms, jitter_fraction, calls_total, waited_total_ms };
   }
-  /** A deferred Fact is a provider-side failure recorded in the embedding ledger with a retry_after in the future, so
-   * the rescan after a batch moves on to the other Facts lacking a vector and the deferred one is retried on a later
-   * wake, never in a loop of its own: the lane only rests once a rescan finds nothing due. A stop ends the batch
-   * between Facts, so no continuation writes after it. */
-  private async embedBatch(ids: string[]): Promise<void> {
-    try {
-      let deferred = 0, reason: string | null = null;
-      for (const id of ids) {
-        if (this.backgroundStopped) break;
-        const step = await runtimeTimed("engine.embedOutbox", () => this.engine.embedOutbox([id]));
-        this.embedding.drained_total += step.drained;
-        this.embedding.quarantined_total += step.quarantined;
-        deferred += step.deferred; reason = step.deferral_reason ?? reason;
-      }
-      this.embedding.last_error = deferred ? `${deferred} embeddings deferred: ${reason}` : null;
-      this.embeddingBatch = undefined;
-      this.wakeEmbedding();
-    } catch (error) {
-      this.embeddingBatch = undefined;
-      if (storageUnavailable(error)) { this.markUnavailable(); this.embedding.requested = true; return; } // Recovery re-schedules the pending wake.
-      this.embedding.last_error = String(error).slice(0, 512);
-      this.embeddingFailure = error;
-      if (!this.backgroundStopped) this.scheduleBackground("embedding");
-    }
-  }
   /** The active turn finishes; no worker continuation may write after stop. */
   stopBackground(): void { this.backgroundStopped = true; this.recovery.stop(); }
   async status(pending: number, stopping: boolean): Promise<RpcStatusResult> {
     await this.refresh();
-    let outbox: number | null = null;
-    if (this.available) {
-      try { outbox = (await runtimeTimed("engine.status", () => this.engine.status())).pendingOutbox; }
-      catch (error) { if (!storageUnavailable(error)) throw error; this.markUnavailable(); }
-    }
     return { version: 2, state: stopping ? "stopping" : this.available ? "ready" : "degraded",
       storage: this.available ? "available" : "unavailable", data_incarnation: this.installation.incarnation,
       fs_epoch: this.installation.epoch, queue: { pending, capacity: RPC_LIMITS.queued_requests },
-      outbox_pending: outbox, capabilities: this.capabilities, workers: this.workers(outbox) };
+      capabilities: this.capabilities, workers: this.workers() };
   }
   async backup(context: InstallationContext, destination: string, operationId: string) {
     await this.installation.assertOwned();
@@ -452,11 +368,6 @@ export class Runtime {
     await this.refresh();
     if (!this.available) throw new RpcFault("storage_unavailable", "database unavailable", true);
   }
-  async graphEnvelope(params: { seed_ids: string[]; T?: number }, context: InstallationContext) {
-    await this.installation.assertOwned();
-    await this.requireStorage();
-    return this.engine.graphEnvelope(params.seed_ids, params.T === undefined ? {} : { T: params.T }, context);
-  }
 
 
   async createExtractionPipeline(params: CreateExtractionPipeline, context: InstallationContext) {
@@ -485,22 +396,6 @@ export class Runtime {
   async reportOutcome(params: RpcReportOutcomeParams, context: InstallationContext) {
     await this.requireStorage();
     return this.engine.reportOutcome(params, context);
-  }
-  async recoverEmbedding(params: RpcEmbeddingRecoverParams, context: InstallationContext) {
-    await this.requireStorage();
-    return this.engine.recoverEmbedding(params, context);
-  }
-  async embeddingStatus(operationId: string, context: InstallationContext) {
-    await this.requireStorage();
-    return this.engine.embeddingStatus(operationId, context);
-  }
-  /** Operator requeue: quarantined ledger entries are dropped so their Facts are found again by the missing-vector
-   * scan, and the lane wakes at once, which also retries any deferred Fact whose backoff elapsed. */
-  async requeueQuarantinedEmbeddings(params: RpcEmbeddingRequeueParams, context: InstallationContext) {
-    await this.requireStorage();
-    const result = await this.engine.requeueQuarantinedEmbeddings(params, context);
-    this.wakeEmbedding();
-    return result;
   }
   async setPolicy(params: RpcPolicySetParams, context: InstallationContext) {
     await this.requireStorage();
@@ -541,7 +436,6 @@ export class Runtime {
   async close(): Promise<void> {
     this.stopBackground();
     await this.extraction?.close(); // In-flight pipelines settle before the writer goes away.
-    await this.embeddingBatch;
     await this.uploads.close(); await this.engine.close(); await this.reader.close();
   }
 }

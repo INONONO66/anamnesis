@@ -12,7 +12,7 @@ const OWNER_LABEL = 'anamnesis.qa.owner';
 const execute = promisify(execFile);
 function environment(root) {
   const env = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_NEO4J_URI: 'bolt://127.0.0.1:1', ANAMNESIS_NEO4J_PASSWORD: 'g3-unused-password' };
-  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|EMBEDDING_|NEO4J_CONTAINER|QA_OWNER)/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|NEO4J_CONTAINER|QA_OWNER)/.test(key)) delete env[key];
   return env;
 }
 async function cli(args, env) {
@@ -35,12 +35,6 @@ test('up without extraction configuration fails closed', { timeout: 15000 }, asy
   assert.equal(result.code, 2, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { error: 'extraction_provider_required' });
   await assert.rejects(stat(join(root, 'anamnesis.sock')), { code: 'ENOENT' });
-});
-
-test('embed without a provider is a successful no-op', { timeout: 15000 }, async t => {
-  const result = await cli(['embed'], environment(await rootFor(t)));
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { embeddings: 'disabled', drained: 0 });
 });
 
 test('backup refuses a live unfenced owner', { timeout: 15000 }, async t => {

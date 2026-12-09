@@ -84,7 +84,7 @@
                   "type": "object",
                   "properties": {
                     "methods": {
-                      "maxItems": 36,
+                      "maxItems": 32,
                       "type": "array",
                       "items": {
                         "type": "string",
@@ -110,7 +110,6 @@
                           "object.commit",
                           "remember",
                           "remember.batch",
-                          "graph.envelope",
                           "hit-cache.verify",
                           "hit-cache.rebuild",
                           "backup",
@@ -121,9 +120,6 @@
                           "policy.revoke",
                           "recall",
                           "report_outcome",
-                          "embedding.recover",
-                          "embedding.status",
-                          "embedding.requeue",
                           "projection"
                         ]
                       }
@@ -135,9 +131,6 @@
                       "type": "boolean"
                     },
                     "extraction": {
-                      "type": "boolean"
-                    },
-                    "embeddings": {
                       "type": "boolean"
                     },
                     "projection": {
@@ -156,7 +149,6 @@
                     "recall",
                     "policy",
                     "extraction",
-                    "embeddings",
                     "projection",
                     "writer_fence"
                   ],
@@ -321,23 +313,11 @@
                   ],
                   "additionalProperties": false
                 },
-                "outbox_pending": {
-                  "anyOf": [
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
                 "capabilities": {
                   "type": "object",
                   "properties": {
                     "methods": {
-                      "maxItems": 36,
+                      "maxItems": 32,
                       "type": "array",
                       "items": {
                         "type": "string",
@@ -363,7 +343,6 @@
                           "object.commit",
                           "remember",
                           "remember.batch",
-                          "graph.envelope",
                           "hit-cache.verify",
                           "hit-cache.rebuild",
                           "backup",
@@ -374,9 +353,6 @@
                           "policy.revoke",
                           "recall",
                           "report_outcome",
-                          "embedding.recover",
-                          "embedding.status",
-                          "embedding.requeue",
                           "projection"
                         ]
                       }
@@ -388,9 +364,6 @@
                       "type": "boolean"
                     },
                     "extraction": {
-                      "type": "boolean"
-                    },
-                    "embeddings": {
                       "type": "boolean"
                     },
                     "projection": {
@@ -409,7 +382,6 @@
                     "recall",
                     "policy",
                     "extraction",
-                    "embeddings",
                     "projection",
                     "writer_fence"
                   ],
@@ -418,51 +390,6 @@
                 "workers": {
                   "type": "object",
                   "properties": {
-                    "embedding": {
-                      "type": "object",
-                      "properties": {
-                        "pending": {
-                          "anyOf": [
-                            {
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 9007199254740991
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "drained_total": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "quarantined_total": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "last_error": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "maxLength": 512
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "pending",
-                        "drained_total",
-                        "quarantined_total",
-                        "last_error"
-                      ],
-                      "additionalProperties": false
-                    },
                     "extraction": {
                       "oneOf": [
                         {
@@ -649,7 +576,6 @@
                     }
                   },
                   "required": [
-                    "embedding",
                     "extraction"
                   ],
                   "additionalProperties": false
@@ -662,7 +588,6 @@
                 "data_incarnation",
                 "fs_epoch",
                 "queue",
-                "outbox_pending",
                 "capabilities",
                 "workers"
               ],
@@ -1370,9 +1295,7 @@
                               "incompatible_archive",
                               "object_digest_mismatch",
                               "invalid_dump",
-                              "embedding_not_configured",
                               "invalid_budget",
-                              "degree_probe_unavailable",
                               "ordered_probe_unavailable"
                             ]
                           },
@@ -3130,264 +3053,6 @@
             },
             "method": {
               "type": "string",
-              "const": "graph.envelope"
-            },
-            "result": {
-              "type": "object",
-              "properties": {
-                "nodes": {
-                  "maxItems": 2000,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                  }
-                },
-                "arcs": {
-                  "maxItems": 20000,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "source_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "link_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "peer_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "NEXT_EPISODE",
-                          "MENTIONS",
-                          "RELATES_TO",
-                          "HAS_MEMBER",
-                          "DERIVED_FROM"
-                        ]
-                      },
-                      "generation": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "source_extraction_generation": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "source_id",
-                      "link_id",
-                      "peer_id",
-                      "role",
-                      "generation",
-                      "source_extraction_generation"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "probes": {
-                  "maxItems": 128,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "source_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "count": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 256
-                      },
-                      "saturated": {
-                        "type": "boolean"
-                      },
-                      "coverage": {
-                        "type": "string",
-                        "const": "complete"
-                      }
-                    },
-                    "required": [
-                      "source_id",
-                      "count",
-                      "saturated",
-                      "coverage"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "truncated": {
-                  "type": "boolean"
-                },
-                "pin": {
-                  "type": "object",
-                  "properties": {
-                    "policy_revision": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "generation_id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                    },
-                    "coverage_revision": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "covered_ingest_seq": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "T": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "policy_revision",
-                    "generation_id",
-                    "coverage_revision",
-                    "covered_ingest_seq",
-                    "T"
-                  ],
-                  "additionalProperties": false
-                },
-                "overflow": {
-                  "type": "object",
-                  "properties": {
-                    "nodes": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "arcs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "saturated_sources": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 128
-                    }
-                  },
-                  "required": [
-                    "nodes",
-                    "arcs",
-                    "saturated_sources"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "required": [
-                "nodes",
-                "arcs",
-                "probes",
-                "truncated",
-                "pin",
-                "overflow"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "jsonrpc",
-            "id",
-            "structure_revision",
-            "policy_revision",
-            "server_time",
-            "method",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 128
-                }
-              ]
-            },
-            "structure_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "policy_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "server_time": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "method": {
-              "type": "string",
               "const": "recall"
             },
             "result": {
@@ -3609,9 +3274,7 @@
                               "enum": [
                                 "identity",
                                 "bm25",
-                                "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -3867,9 +3530,7 @@
                               "enum": [
                                 "identity",
                                 "bm25",
-                                "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4106,9 +3767,7 @@
                               "enum": [
                                 "identity",
                                 "bm25",
-                                "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4364,9 +4023,7 @@
                               "enum": [
                                 "identity",
                                 "bm25",
-                                "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4511,42 +4168,16 @@
                       "maximum": 9007199254740991
                     },
                     "channels_used": {
-                      "maxItems": 4,
+                      "maxItems": 3,
                       "type": "array",
                       "items": {
                         "type": "string",
                         "enum": [
                           "identity",
                           "bm25",
-                          "vector",
-                          "session",
-                          "ppr"
+                          "session"
                         ]
                       }
-                    },
-                    "vector_reason": {
-                      "type": "string",
-                      "enum": [
-                        "not_configured",
-                        "not_requested",
-                        "provider_unavailable",
-                        "provider_rejected",
-                        "profile_mismatch",
-                        "invalid_vector",
-                        "input_too_large",
-                        "available"
-                      ]
-                    },
-                    "embedding_profile_id": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{64}$"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
                     },
                     "candidate_count": {
                       "type": "integer",
@@ -4557,9 +4188,6 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 177
-                    },
-                    "ppr_used": {
-                      "type": "boolean"
                     },
                     "identity_mode": {
                       "type": "string",
@@ -4572,11 +4200,8 @@
                     "T",
                     "policy_revision",
                     "channels_used",
-                    "vector_reason",
-                    "embedding_profile_id",
                     "candidate_count",
                     "skipped_bundles",
-                    "ppr_used",
                     "identity_mode"
                   ],
                   "additionalProperties": false
@@ -7565,485 +7190,6 @@
             },
             "method": {
               "type": "string",
-              "const": "embedding.recover"
-            },
-            "result": {
-              "type": "object",
-              "properties": {
-                "operation_id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                },
-                "fact_id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                },
-                "profile_id": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "model": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 1024,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 1024
-                },
-                "model_incarnation": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "dimensions": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 4096
-                },
-                "input_revision": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "input_digest": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "created_at": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "completed_at": {
-                  "anyOf": [
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "state": {
-                  "type": "string",
-                  "enum": [
-                    "pending",
-                    "succeeded",
-                    "quarantined",
-                    "deferred"
-                  ]
-                },
-                "reason": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "provider_unavailable",
-                        "provider_unavailable_exhausted",
-                        "provider_rejected",
-                        "profile_mismatch",
-                        "invalid_vector",
-                        "input_too_large",
-                        "stale_input"
-                      ]
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "detail": {
-                  "default": null,
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256,
-                      "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                      "x-maxUtf8Bytes": 256
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "operation_id",
-                "fact_id",
-                "profile_id",
-                "model",
-                "model_incarnation",
-                "dimensions",
-                "input_revision",
-                "input_digest",
-                "created_at",
-                "completed_at",
-                "state",
-                "reason",
-                "detail"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "jsonrpc",
-            "id",
-            "structure_revision",
-            "policy_revision",
-            "server_time",
-            "method",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 128
-                }
-              ]
-            },
-            "structure_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "policy_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "server_time": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "method": {
-              "type": "string",
-              "const": "embedding.status"
-            },
-            "result": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "operation_id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                    },
-                    "fact_id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                    },
-                    "profile_id": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "model": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 1024,
-                      "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                      "x-maxUtf8Bytes": 1024
-                    },
-                    "model_incarnation": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "dimensions": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 4096
-                    },
-                    "input_revision": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "input_digest": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "created_at": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "completed_at": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "pending",
-                        "succeeded",
-                        "quarantined",
-                        "deferred"
-                      ]
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "provider_unavailable",
-                            "provider_unavailable_exhausted",
-                            "provider_rejected",
-                            "profile_mismatch",
-                            "invalid_vector",
-                            "input_too_large",
-                            "stale_input"
-                          ]
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "detail": {
-                      "default": null,
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 256,
-                          "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                          "x-maxUtf8Bytes": 256
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "operation_id",
-                    "fact_id",
-                    "profile_id",
-                    "model",
-                    "model_incarnation",
-                    "dimensions",
-                    "input_revision",
-                    "input_digest",
-                    "created_at",
-                    "completed_at",
-                    "state",
-                    "reason",
-                    "detail"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "const": "unknown"
-                    },
-                    "operation_id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "operation_id"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            }
-          },
-          "required": [
-            "jsonrpc",
-            "id",
-            "structure_revision",
-            "policy_revision",
-            "server_time",
-            "method",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 128
-                }
-              ]
-            },
-            "structure_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "policy_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "server_time": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "method": {
-              "type": "string",
-              "const": "embedding.requeue"
-            },
-            "result": {
-              "type": "object",
-              "properties": {
-                "requeued": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "requeued"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "jsonrpc",
-            "id",
-            "structure_revision",
-            "policy_revision",
-            "server_time",
-            "method",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 128
-                }
-              ]
-            },
-            "structure_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "policy_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "server_time": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "method": {
-              "type": "string",
               "const": "backup"
             },
             "result": {
@@ -8820,9 +7966,7 @@
                     "incompatible_archive",
                     "object_digest_mismatch",
                     "invalid_dump",
-                    "embedding_not_configured",
                     "invalid_budget",
-                    "degree_probe_unavailable",
                     "ordered_probe_unavailable"
                   ]
                 },

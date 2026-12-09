@@ -35,7 +35,7 @@ async function fixture(run, configure = async () => ({})) {
   let child, lines; const sockets=[];
   try {
     const env = { ...process.env };
-    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EMBEDDING_|EXTRACTION_)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_)/.test(name)) delete env[name];
     Object.assign(env, { ANAMNESIS_NEO4J_URI:'bolt://127.0.0.1:1' }, await configure(root));
     child=spawn(process.execPath,[entry],{env:{...env,ANAMNESIS_RUNTIME_ROOT:root,ANAMNESIS_RUNTIME_TOKEN:'correct-token',ANAMNESIS_NEO4J_PASSWORD:'unused-offline'},stdio:['ignore','pipe','pipe']});
     lines=createInterface({input:child.stdout});
@@ -61,34 +61,19 @@ test('actual Node/socket reports unconfigured providers as disabled', {timeout:1
   const p=client();
   const h=(await p.request('hello',hello)).result;
   const s=(await p.request('status')).result;
-  for (const result of [h,s]) {
-    assert.equal(result.capabilities.extraction,false);
-    assert.equal(result.capabilities.embeddings,false);
-  }
+  for (const result of [h,s]) assert.equal(result.capabilities.extraction,false);
 }));
 for (const model of ['claude-haiku-4-5', 'gpt-5-5']) {
-  test(`actual Node/socket advertises configured ${model} extraction without embeddings`, {timeout:15000}, ()=>fixture(async ({client})=>{
+  test(`actual Node/socket advertises configured ${model} extraction`, {timeout:15000}, ()=>fixture(async ({client})=>{
     const p=client();
     const h=(await p.request('hello',hello)).result;
     const s=(await p.request('status')).result;
-    for (const result of [h,s]) {
-      assert.equal(result.capabilities.extraction,true);
-      assert.equal(result.capabilities.embeddings,false);
-    }
+    for (const result of [h,s]) assert.equal(result.capabilities.extraction,true);
   }, async root=>{
     await writeFile(root+'/provider.json',JSON.stringify({bearer:'provider-test-fixture'}),{mode:0o600});
     return {ANAMNESIS_LLM_BASE_URL:'http://127.0.0.1:1',ANAMNESIS_LLM_API_KEY_FILE:root+'/provider.json',ANAMNESIS_LLM_MODEL:model};
   }));
 }
-test('actual Node/socket advertises optional embedding configuration', {timeout:15000}, ()=>fixture(async ({client})=>{
-  const p=client();
-  const h=(await p.request('hello',hello)).result;
-  const s=(await p.request('status')).result;
-  for (const result of [h,s]) {
-    assert.equal(result.capabilities.extraction,false);
-    assert.equal(result.capabilities.embeddings,true);
-  }
-}, async ()=>({ANAMNESIS_EMBEDDING_BASE_URL:'http://127.0.0.1:1'})));
 test('actual Node/socket rejects malformed JSON and unknown methods', {timeout:15000}, ()=>fixture(async ({client})=>{
   const p=client();assert.equal((await p.send('{')).error.data.code,'parse_error');
   assert.equal((await p.request('hello',hello)).result.principal,'installation');

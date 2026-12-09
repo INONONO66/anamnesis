@@ -1,7 +1,7 @@
-// Real Node daemon over UDS: the embedding worker must embed materialized
-// Facts by itself, inside the single-writer turn loop. Every wait is an
-// event (stdout line, socket reply, child exit) with a bounded deadline.
-// The drain scenario needs the isolated harness graph and is skipped without it:
+// Real Node daemon over UDS: the extraction worker runs by itself inside the
+// single-writer turn loop. Every wait is an event (stdout line, socket reply,
+// child exit) with a bounded deadline. The scheduler scenario needs the isolated
+// harness graph and is skipped without it:
 //   bun scripts/qa/runtime-scenarios.ts --case foundation --evidence-root .omo/evidence/foundation/daemon-workers --test-path app/anamnesis/daemon-workers.test.ts
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -20,8 +20,6 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TOKEN = "installation-token-fixture";
 const URI = process.env["ANAMNESIS_TEST_NEO4J_URI"], PASSWORD = process.env["ANAMNESIS_TEST_NEO4J_PASSWORD"];
 const deadline = (ms = 20_000) => AbortSignal.timeout(ms);
-const profile = { model: "outbox-worker-fixture", model_incarnation: "e".repeat(64), dimensions: 3,
-  document_prefix: "document: ", query_prefix: "query: ", max_input_bytes: 65536, norm: "unit_l2", norm_tolerance: 0.001 };
 
 let build: string, bundle: string;
 beforeAll(async () => {
@@ -30,21 +28,6 @@ beforeAll(async () => {
   await promisify(execFile)(process.execPath, ["build", "app/anamnesis/main.ts", "--target=node", "--outfile", bundle], { cwd: ROOT });
 });
 afterAll(async () => { await rm(build, { recursive: true, force: true }); });
-
-/** Deterministic HttpEmbeddingProvider peer: echoes the profile identity and one unit vector per call. */
-async function embedder(): Promise<{ server: Server; endpoint: string; calls: () => number }> {
-  let calls = 0;
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk as Buffer);
-    JSON.parse(Buffer.concat(chunks).toString("utf8")); calls++;
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ model: profile.model, model_incarnation: profile.model_incarnation, data: [{ index: 0, embedding: [0, 1, 0] }] }));
-  });
-  const listening = once(server, "listening", { signal: deadline(5000) });
-  server.listen(0, "127.0.0.1");
-  await listening;
-  return { server, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/embeddings`, calls: () => calls };
-}
 
 /** Deterministic HttpExtractionProvider peer: one retained claim per Episode with entity metadata (so Facts
  * materialize), retain-all judge verdicts, "unrelated" relation verdicts; a claim window holding an Episode mentioning "poison"
@@ -102,7 +85,7 @@ async function fixture(extra: NodeJS.ProcessEnv, run: (daemon: Daemon) => Promis
   let child: ChildProcess | undefined;
   try {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EMBEDDING_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
     Object.assign(env, { ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: TOKEN, ANAMNESIS_NEO4J_PASSWORD: "unused-offline", ANAMNESIS_NEO4J_URI: "bolt://127.0.0.1:1" }, extra);
     child = spawn("node", [bundle], { env, stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
@@ -127,151 +110,19 @@ const episode = (root: string, record: string) => ({ episode: { schema: "anamnes
 /** Lineage-admitted remember: the extraction pipeline only authorizes admitted Episodes. */
 const admitted = (root: string, record: string) => ({ ...episode(root, record), origin_role: "user" as const, lineage_mode: "direct" as const, parent_recall_ids: [] as string[] });
 
-/** The daemon's extraction worker materializes retained Facts before the embedding worker starts. */
-async function seedFacts(driver: ReturnType<typeof neo4j.driver>, records: string[]): Promise<string[]> {
-  await driver.executeQuery("MATCH (n) DETACH DELETE n");
-  const provider = await extractor();
-  try {
-    await fixture({ ANAMNESIS_NEO4J_URI: URI!, ANAMNESIS_NEO4J_PASSWORD: PASSWORD!,
-      ANAMNESIS_EXTRACTION_CONFIG: JSON.stringify({ endpoint: provider.endpoint, model: provider.model, model_incarnation: provider.model_incarnation, timeout_ms: 5000 }) }, async daemon => {
-      const client = await RpcClient.connect(join(daemon.root, "anamnesis.sock"), TOKEN);
-      try {
-        for (const record of records) expect((await client.request("remember", admitted(daemon.root, record))).state).toBe("committed");
-        for (;;) {
-          const state = (await client.request("status", {})).workers.extraction;
-          if (state.state === "active" && state.covered_ingest_seq === records.length && state.in_flight === 0) break;
-          await daemon.lines.until("workers_idle");
-        }
-        expect((await client.request("shutdown", {})).state).toBe("stopping");
-      } finally { await client.close(); }
-    });
-    const rows = await driver.executeQuery("MATCH (f:Element:Fact) RETURN f.id AS id ORDER BY id");
-    expect(rows.records).toHaveLength(records.length);
-    return rows.records.map(row => row.get("id") as string);
-  } finally {
-    const closed = once(provider.server, "close", { signal: deadline(5000) });
-    provider.server.close(); provider.server.closeAllConnections();
-    await closed;
-  }
-}
-
 test("status reports the worker counters even while storage is unavailable", async () => {
   await fixture({}, async daemon => {
     const client = await RpcClient.connect(join(daemon.root, "anamnesis.sock"), TOKEN);
     try {
       const status = await client.request("status", {});
       expect(status.storage).toBe("unavailable");
-      expect(status.workers).toEqual({ embedding: { pending: null, drained_total: 0, quarantined_total: 0, last_error: null }, extraction: { state: "unconfigured" } });
+      expect(status.workers).toEqual({ extraction: { state: "unconfigured" } });
       const exited = once(daemon.child, "exit", { signal: deadline() });
       expect((await client.request("shutdown", {})).state).toBe("stopping");
       expect((await exited)[0]).toBe(0);
     } finally { await client.close(); }
   });
 }, 60_000);
-
-test.skipIf(!URI || !PASSWORD)("materialized Facts wake the embedding worker, which embeds every Fact and reports idle", async () => {
-  const provider = await embedder();
-  const driver = neo4j.driver(URI!, neo4j.auth.basic("neo4j", PASSWORD!), { disableLosslessIntegers: true });
-  try {
-    const ids = await seedFacts(driver, ["one", "two", "three"]);
-    await fixture({ ANAMNESIS_NEO4J_URI: URI!, ANAMNESIS_NEO4J_PASSWORD: PASSWORD!,
-      ANAMNESIS_EMBEDDING_CONFIG: JSON.stringify({ endpoint: provider.endpoint, profile, timeout_ms: 5000 }) }, async daemon => {
-      const client = await RpcClient.connect(join(daemon.root, "anamnesis.sock"), TOKEN);
-      try {
-        expect((await client.request("status", {})).capabilities.embeddings).toBe(true);
-        // The worker may report idle between Facts; the last transition shows everything drained.
-        let status = await client.request("status", {});
-        while (status.workers.embedding.drained_total < 3) {
-          await daemon.lines.until("workers_idle");
-          status = await client.request("status", {});
-        }
-        expect(status.workers).toEqual({ embedding: { pending: 0, drained_total: 3, quarantined_total: 0, last_error: null }, extraction: { state: "unconfigured" } });
-        expect(status.outbox_pending).toBe(0);
-        expect(provider.calls()).toBe(3);
-        const vectors = await driver.executeQuery("MATCH (v:EmbeddingVector) RETURN v.fact_id AS id ORDER BY id");
-        expect(vectors.records.map(row => row.get("id"))).toEqual(ids);
-        expect((await driver.executeQuery("MATCH (v:EmbeddingVector) WHERE v.episode_id IS NOT NULL RETURN count(v) AS n")).records[0]!.get("n")).toBe(0);
-        const exited = once(daemon.child, "exit", { signal: deadline() });
-        expect((await client.request("shutdown", {})).state).toBe("stopping");
-        expect((await exited)[0]).toBe(0);
-      } finally { await client.close(); }
-    });
-  } finally {
-    await driver.close();
-    const closed = once(provider.server, "close", { signal: deadline(5000) });
-    provider.server.close(); provider.server.closeAllConnections();
-    await closed;
-  }
-}, 120_000);
-
-/** Embedder whose every call waits for an explicit release, so the test controls where the worker is mid-turn. */
-async function gatedEmbedder(): Promise<{ server: Server; endpoint: string; calls: () => number; started: () => Promise<void>; finished: () => Promise<void>; release: () => boolean; completed: () => number }> {
-  let calls = 0, completed = 0;
-  const releases: Array<() => void> = [];
-  const startedWaiters: Array<() => void> = [];
-  const completedWaiters: Array<() => void> = [];
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk as Buffer);
-    JSON.parse(Buffer.concat(chunks).toString("utf8")); calls++;
-    startedWaiters.splice(0).forEach(resolve => resolve());
-    await new Promise<void>(resolve => { releases.push(resolve); });
-    completed++;
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ model: profile.model, model_incarnation: profile.model_incarnation, data: [{ index: 0, embedding: [0, 1, 0] }] }));
-    completedWaiters.splice(0).forEach(resolve => resolve());
-  });
-  const listening = once(server, "listening", { signal: deadline(5000) });
-  server.listen(0, "127.0.0.1");
-  await listening;
-  // release() answers the oldest held call and reports whether one was held; a release with nothing held is a no-op.
-  return { server, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/embeddings`, calls: () => calls, completed: () => completed,
-    // started() resolves at once while a call is held, so a waiter registered after the call began cannot miss it.
-    started: () => new Promise<void>(resolve => { if (releases.length) resolve(); else startedWaiters.push(resolve); }), finished: () => new Promise<void>(resolve => { completedWaiters.push(resolve); }),
-    release: () => { const held = releases.shift(); held?.(); return held !== undefined; } };
-}
-
-test.skipIf(!URI || !PASSWORD)("an RPC issued during an embedding backlog is served while a provider call is held", async () => {
-  // The daemon's serial owner alternates one background turn with one request. A turn that embedded a whole batch
-  // (up to 100 sequential provider calls, each up to the provider timeout) held every RPC for minutes on the
-  // production daemon: status over TCP hit the client deadline and reported outcome_unknown while a requeue drained.
-  // Provider calls now run outside the owner's turns. Every call here is held until the test releases it, so a status
-  // answered before any release proves no RPC waits for the provider.
-  const provider = await gatedEmbedder();
-  const driver = neo4j.driver(URI!, neo4j.auth.basic("neo4j", PASSWORD!), { disableLosslessIntegers: true });
-  try {
-    const ids = await seedFacts(driver, ["one", "two", "three"]);
-    await fixture({ ANAMNESIS_NEO4J_URI: URI!, ANAMNESIS_NEO4J_PASSWORD: PASSWORD!,
-      ANAMNESIS_EMBEDDING_CONFIG: JSON.stringify({ endpoint: provider.endpoint, profile, timeout_ms: 20_000 }) }, async daemon => {
-      const client = await RpcClient.connect(join(daemon.root, "anamnesis.sock"), TOKEN);
-      try {
-        await provider.started();
-        // All three Facts precede this daemon and the first call is held: nothing can commit until it is released.
-        const observed = await client.request("status", {});
-        expect(provider.completed()).toBe(0);
-        expect(observed.workers.embedding).toMatchObject({ pending: 3, drained_total: 0, quarantined_total: 0 });
-        // Let the remaining calls through one at a time: wait for a call to be held, answer it, wait for its completion.
-        while (provider.completed() < 3) {
-          const held = provider.started(), done = provider.finished();
-          if (!provider.release()) { await held; provider.release(); }
-          await done;
-        }
-        let settled = await client.request("status", {});
-        while (settled.workers.embedding.drained_total < 3) { await daemon.lines.until("workers_idle"); settled = await client.request("status", {}); }
-        expect(settled.workers.embedding).toEqual({ pending: 0, drained_total: 3, quarantined_total: 0, last_error: null });
-        const vectors = await driver.executeQuery("MATCH (v:EmbeddingVector) RETURN v.fact_id AS id ORDER BY id");
-        expect(vectors.records.map(row => row.get("id"))).toEqual(ids);
-        const exited = once(daemon.child, "exit", { signal: deadline() });
-        expect((await client.request("shutdown", {})).state).toBe("stopping");
-        expect((await exited)[0]).toBe(0);
-      } finally { await client.close(); }
-    });
-  } finally {
-    await driver.close();
-    const closed = once(provider.server, "close", { signal: deadline(5000) });
-    provider.server.close(); provider.server.closeAllConnections();
-    await closed;
-  }
-}, 120_000);
 
 test.skipIf(!URI || !PASSWORD)("the extraction scheduler catches a fresh generation up, cuts it over, keeps feeding it, and seals provider failures", async () => {
   const provider = await extractor();

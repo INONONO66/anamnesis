@@ -39,12 +39,12 @@ async function fixture(run, park = false) {
     await rm(root, { recursive: true, force: true });
   }
 }
-test('daemon returns control before handling a complete embedding cohort', { timeout: 20000 }, () => fixture(async ({ connect, recover, signals }) => {
+test('daemon returns control before handling a complete background cohort', { timeout: 20000 }, () => fixture(async ({ connect, recover, signals }) => {
   const client = await connect(); await recover();
   const control = event(signals, 'control-return'); const settled = event(signals, 'fixture-settled');
   const response = client.request('status', {});
   const observed = await control; await response;
-  assert.ok(observed.handled < 12, `control held until all ${observed.handled} embedding entries were handled`);
+  assert.ok(observed.handled < 12, `control held until all ${observed.handled} background entries were handled`);
   await settled;
 }));
 test('saturated foreground dispatch cannot starve serialized background turns', { timeout: 20000 }, () => fixture(async ({ child, signals, connect, recover }) => {
@@ -52,7 +52,7 @@ test('saturated foreground dispatch cannot starve serialized background turns', 
   await recover();
   const parked = event(signals, 'parked');
   await clients[0].request('status', {}); await parked;
-  // All 256 foreground slots are admitted while the first embedding turn is held.
+  // All 256 foreground slots are admitted while the first background turn is held.
   const admitted = event(signals, 'admitted', 256);
   const controls = event(signals, 'control-return', 256);
   const settled = event(signals, 'fixture-settled');

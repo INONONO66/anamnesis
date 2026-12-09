@@ -398,7 +398,7 @@ capability is actually pursued: multilingual retrieval and detail coverage,
 quote and source fidelity, independent adjudication gold with causal ablation,
 CPU context and throughput, and Q8_0/FP16 plus index cutover. Their triggers
 and acceptance shape live in
-[07-gds-validation §7](../07-gds-validation.md) and
+docs/07-gds-validation §7 (removed by D63) and
 [09-roadmap](../09-roadmap.md). They are trigger-based, not queued work, and
 none is a prerequisite for this PR. Until the relevant package runs,
 unattended extraction writes, unattended `INVALIDATES`, and production vector
@@ -446,8 +446,8 @@ the text lands; each step depends on the one before it for vocabulary.
    `operator_corrected` provenance, and extend the degradation ladder. All D46
    and D44 caps stay exactly as they are.
 7. **Envelope, validation, release.** Add the bounded root policy checks to
-   [`docs/06-envelope-ppr.md`](../06-envelope-ppr.md), the machine-value CI
-   fixtures to [`docs/07-gds-validation.md`](../07-gds-validation.md), the new
+   `docs/06-envelope-ppr.md`, the machine-value CI fixtures to
+   `docs/07-gds-validation.md` (both removed by D63), the new
    schemas, RPCs, and version axes to
    [`docs/08-repo-and-release.md`](../08-repo-and-release.md), and the
    trigger-gated qualification work to

@@ -5,19 +5,17 @@
 anamnesis is a resident memory engine that runs on your machine. Agents
 connect to it, send it what happened, and ask it what it knows. The graph and
 its indexes live in a single local Neo4j; raw payload bytes live next to it on
-disk. The repeated numeric work of remembering (spreading activation,
-forgetting, fusion) runs in TypeScript inside the daemon, bounded per
-request. Neo4j GDS is used offline only, to check the solver. Dreaming is a
-later-stage design and isn't part of this daemon
-([09-roadmap](docs/09-roadmap.md)).
+disk. The repeated numeric work of remembering (forgetting, fusion) runs in
+TypeScript inside the daemon, bounded per request. Dreaming is a later-stage
+design and isn't part of this daemon ([09-roadmap](docs/09-roadmap.md)).
 
 - **Three layers, three write disciplines.** Originals (episodes, payload
   metadata, hit ledger) are CREATE-only; derived structure (facts, entities,
-  links, embeddings) is regenerable and versioned by generation; only caches
+  links) is regenerable and versioned by generation; only caches
   are ever `SET`.
 - **Natural language first.** Facts are normalized sentences, not typed
-  triples. Structure is minimal: a closed set of eight edge roles
-  (`MENTIONS`, `RELATES_TO`, `NEXT_EPISODE`, `REPLIES_TO`, `HAS_MEMBER`,
+  triples. Structure is minimal: a closed set of seven edge roles
+  (`MENTIONS`, `RELATES_TO`, `NEXT_EPISODE`, `REPLIES_TO`,
   `DERIVED_FROM`, `INVALIDATES`, `CONTRASTS`, defined in
   `packages/protocol/src/link.ts`) and one event time, on episodes and facts
   only.
@@ -28,15 +26,10 @@ later-stage design and isn't part of this daemon
   retention, testing-effect reinforcement) is computed at read time from a
   hit ledger attached to episodes, so re-extraction never resets what the
   system has learned about its own usage. No tick daemon.
-- **Bounded recall.** Episode exact-ID, BM25 and session channels plus Fact
-  vector and BM25 channels produce candidates. Personalized PageRank runs in
-  TypeScript, seeded uniformly from those candidates over at most 1,024
-  seed-adjacent arcs read in the recall transaction, with retained-row
-  normalization and a fixed uniform dangling rule. RRF fuses the channels;
-  mass and utility weight the result. Ordering is deterministic. The 2-hop
-  envelope of 2,000 nodes / 20,000 links, hub damping and timeout degradation
-  are targets in [09-roadmap](docs/09-roadmap.md#where-the-code-is-today),
-  not code.
+- **Bounded recall.** Episode exact-ID, BM25 and session channels plus a
+  Fact BM25 channel produce candidates. RRF fuses the channels; mass and
+  utility weight the result. Ordering is deterministic. There are no
+  embeddings and no graph traversal at recall time (D63).
 - **Local sovereignty.** One resident daemon (TypeScript on Node) and one
   local Neo4j container started with docker compose, bound to 127.0.0.1 with
   a per-install password. The runtime root defaults to `~/.anamnesis/`; the
@@ -57,9 +50,7 @@ shipped behavior.
 | [02-daemon-and-pipelines](docs/02-daemon-and-pipelines.md) | Who writes: single writer, RPC, extraction |
 | [03-time](docs/03-time.md) | Which world: `snapshot(T)`, derived visibility, change vs correction, non-recursive `INVALIDATES` |
 | [04-forgetting](docs/04-forgetting.md) | How alive: m₀, stability, hit ledger on episodes, reinforcement, replay |
-| [05-recall](docs/05-recall.md) | How to retrieve: candidates → PPR → RRF → assembly |
-| [06-envelope-ppr](docs/06-envelope-ppr.md) | How far to look: budgets, normalization, convergence, determinism |
-| [07-gds-validation](docs/07-gds-validation.md) | How accurate: solver validation against GDS, CI gates |
+| [05-recall](docs/05-recall.md) | How to retrieve: candidates → RRF → assembly |
 | [08-repo-and-release](docs/08-repo-and-release.md) | How it is built and shipped |
 | [09-roadmap](docs/09-roadmap.md) | What runs today, and what comes next in what order |
 | [10-decision-log](docs/10-decision-log.md) | Why: decisions since the 2026-09 design review |
@@ -73,7 +64,7 @@ shipped behavior.
 
 The September 2026 design (docs 00–10) supersedes earlier drafts. The code is two
 packages, `packages/protocol` (the zod contract and its JSON Schema export) and
-`packages/core` (storage, extraction, embeddings, recall), plus the
+`packages/core` (storage, extraction, recall), plus the
 `app/anamnesis` daemon and its operator CLI. What runs today is listed in
 [09-roadmap](docs/09-roadmap.md#where-the-code-is-today). Production runs the
 daemon under the systemd units in `deploy/vm/` ([deploy](docs/deploy.md));

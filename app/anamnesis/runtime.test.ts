@@ -95,7 +95,7 @@ const bumpWriterEpoch = () => query("MATCH (m:Meta {key:'meta'}) SET m.writer_ep
 
 /** Materialize a retained Fact through the extraction pipeline. */
 async function seedFact(root: string): Promise<string> {
-  const content = "runtime Fact embedding fixture";
+  const content = "runtime Fact fixture";
   const incarnation = extractionBodyDigest("runtime-extraction");
   const engine = new Engine({ uri: TEST_DB.uri, user: TEST_DB.user, password: TEST_DB.password, objectsRoot: root,
     materializationStatePath: join(root, "materialization-state.json"),
@@ -138,10 +138,10 @@ dbTest("a live boot reports ready, commits deliveries once, and answers re-deliv
   const installation = installationAt(await freshRoot());
   const { runtime, lanes } = await boot(installation);
   expect(lanes).toEqual(["identity"]);
-  expect(runtime.capabilities).toMatchObject({ recall: true, policy: true, extraction: false, embeddings: false });
+  expect(runtime.capabilities).toMatchObject({ recall: true, policy: true, extraction: false });
   const ready = await runtime.status(0, false);
   expect(ready).toMatchObject({ version: 2, state: "ready", storage: "available", data_incarnation: installation.incarnation, fs_epoch: installation.epoch,
-    outbox_pending: 0, workers: { extraction: { state: "unconfigured" }, embedding: { pending: 0, drained_total: 0, quarantined_total: 0, last_error: null } } });
+    workers: { extraction: { state: "unconfigured" } } });
   expect((await runtime.status(3, true))).toMatchObject({ state: "stopping", queue: { pending: 3 } });
 
   const first = delivery({ record: "first" });
@@ -231,15 +231,14 @@ dbTest("a changed writer epoch is ownership loss for status and admission, and s
   await expect(runtime.refresh()).rejects.toMatchObject({ code: "ownership_lost" });
   await expect(runtime.remember(delivery({ record: "later" }))).rejects.toMatchObject({ code: "ownership_lost" });
   runtime.stopBackground();
-  expect(await runtime.embeddingTurn()).toBe("stalled");
   expect(await runtime.extractionTurn()).toBe("stalled");
 });
 
-dbTest("Runtime.create wires providers from the environment and drives the embedding and extraction lanes", async () => {
+dbTest("Runtime.create wires providers from the environment and drives the extraction lane", async () => {
   const installation = installationAt(await freshRoot());
-  const plain = await withEnv({ ...dbEnv(TEST_DB.uri), ANAMNESIS_LLM_BASE_URL: undefined, ANAMNESIS_EMBEDDING_BASE_URL: undefined }, () => Runtime.create(installation));
+  const plain = await withEnv({ ...dbEnv(TEST_DB.uri), ANAMNESIS_LLM_BASE_URL: undefined }, () => Runtime.create(installation));
   opened.push(plain);
-  expect(plain.capabilities).toMatchObject({ extraction: false, embeddings: false });
+  expect(plain.capabilities).toMatchObject({ extraction: false });
   await shutdown(plain);
   await expect(withEnv({ ...dbEnv(TEST_DB.uri), ANAMNESIS_LLM_BASE_URL: "http://127.0.0.1:1", ANAMNESIS_LLM_API_KEY_FILE: undefined }, () => Runtime.create(installation)))
     .rejects.toThrow("ANAMNESIS_LLM_API_KEY_FILE required");
@@ -247,50 +246,23 @@ dbTest("Runtime.create wires providers from the environment and drives the embed
   await writeFile(keyFile, JSON.stringify({ bearer: "fixture-bearer" }));
   const lanes: BackgroundLane[] = [];
   const env = { ...dbEnv(TEST_DB.uri), ANAMNESIS_LLM_BASE_URL: "http://127.0.0.1:1", ANAMNESIS_LLM_API_KEY_FILE: keyFile, ANAMNESIS_LLM_MODEL: "fixture-chat",
-    ANAMNESIS_EMBEDDING_BASE_URL: "http://127.0.0.1:1", ANAMNESIS_EMBEDDING_MODEL: "fixture-embedding", ANAMNESIS_EMBEDDING_DIMENSIONS: "3",
     ANAMNESIS_EXTRACTION_MAX_IN_FLIGHT: undefined, ANAMNESIS_LLM_MIN_INTERVAL_MS: undefined, ANAMNESIS_LLM_JITTER_FRACTION: undefined };
-  const empty = await withEnv(env, () => Runtime.create(installation));
-  opened.push(empty);
-  await empty.init();
-  expect(await empty.embeddingTurn()).toBe("idle");
-  expect((await empty.status(0, false)).workers.embedding).toMatchObject({ pending: 0, drained_total: 0 });
-  await shutdown(empty);
-  const factId = await seedFact(installation.root);
-  let embeddingWoken = () => {};
-  const runtime = await withEnv(env, () => Runtime.create(installation, lane => { lanes.push(lane); if (lane === "embedding") embeddingWoken(); }));
+  await seedFact(installation.root);
+  const runtime = await withEnv(env, () => Runtime.create(installation, lane => { lanes.push(lane); }));
   opened.push(runtime);
-  expect(runtime.capabilities).toMatchObject({ extraction: true, embeddings: true });
+  expect(runtime.capabilities).toMatchObject({ extraction: true });
   await runtime.init();
-  expect([...lanes].sort()).toEqual(["embedding", "extraction", "identity"]);
-  // The turn only finds the batch; its provider call runs outside the turn and the batch's end wakes the lane.
-  const batchEnded = new Promise<void>(resolve => { embeddingWoken = resolve; });
-  expect(await runtime.embeddingTurn()).toBe("waiting");
-  await batchEnded;
+  expect([...lanes].sort()).toEqual(["extraction", "identity"]);
+  expect((await runtime.status(0, false)).workers.extraction).toMatchObject({ pacing: { max_in_flight: 4, min_interval_ms: 0, jitter_fraction: 0.5, calls_total: 0, waited_total_ms: 0 } });
   expect(await runtime.extractionTurn()).toBe("waiting");
 
   const woken = lanes.length;
-  const committed = await runtime.remember(delivery({ record: "embedded" }));
-  expect(lanes.slice(woken).sort()).toEqual(["embedding", "extraction", "identity"]);
-  const deferred = await runtime.status(0, false);
-  expect(deferred.workers.embedding).toMatchObject({ pending: 1, drained_total: 0, quarantined_total: 0 });
-  expect(deferred.workers.embedding.last_error).toContain("deferred");
-  expect(await runtime.embeddingTurn()).toBe("idle");
-  expect(deferred.workers.extraction).toMatchObject({ pacing: { max_in_flight: 4, min_interval_ms: 0, jitter_fraction: 0.5, calls_total: 0, waited_total_ms: 0 } });
-  expect(await runtime.embeddingTurn()).toBe("idle");
-  expect((await runtime.status(0, false)).workers.embedding).toMatchObject({ pending: 1, last_error: null });
-  expect(await runtime.requeueQuarantinedEmbeddings({ limit: 10 }, receiptContext)).toEqual({ requeued: 0 });
-  expect(lanes.at(-1)).toBe("embedding");
-  const operation = uuidv7();
-  const attempt = await runtime.recoverEmbedding({ operation_id: operation, fact_id: factId }, receiptContext);
-  expect(attempt).toMatchObject({ operation_id: operation, fact_id: factId, state: "deferred", reason: "provider_unavailable" });
-  expect(await runtime.embeddingStatus(operation, receiptContext)).toEqual(attempt);
-  const absent = uuidv7();
-  expect(await runtime.embeddingStatus(absent, receiptContext)).toEqual({ state: "unknown", operation_id: absent });
+  const committed = await runtime.remember(delivery({ record: "extracted" }));
+  expect(lanes.slice(woken).sort()).toEqual(["extraction", "identity"]);
   await expect(runtime.createExtractionPipeline({ id: uuidv7(), generation_id: uuidv7(), source_id: committed.id }, receiptContext)).rejects.toThrow("unknown_ExtractionGeneration");
 
   await runtime.remember(delivery({ record: "second" }));
   await bumpWriterEpoch();
-  await expect(runtime.embeddingTurn()).rejects.toMatchObject({ code: "ownership_lost" });
   await expect(runtime.extractionTurn()).rejects.toMatchObject({ code: "ownership_lost" });
 });
 
@@ -314,16 +286,13 @@ dbTest("Runtime.create keeps providers wired while the extraction lane is off", 
       ANAMNESIS_LLM_BASE_URL: `http://127.0.0.1:${port}`,
       ANAMNESIS_LLM_API_KEY_FILE: keyFile,
       ANAMNESIS_LLM_MODEL: "fixture-chat",
-      ANAMNESIS_EMBEDDING_BASE_URL: "http://127.0.0.1:1",
-      ANAMNESIS_EMBEDDING_MODEL: "fixture-embedding",
-      ANAMNESIS_EMBEDDING_DIMENSIONS: "3",
       ANAMNESIS_EXTRACTION_LANE: "off",
     };
     const runtime = await withEnv(env, () => Runtime.create(installation, lane => { lanes.push(lane); }));
     opened.push(runtime);
-    expect(runtime.capabilities).toMatchObject({ extraction: false, embeddings: true });
+    expect(runtime.capabilities).toMatchObject({ extraction: false });
     await runtime.init();
-    expect([...lanes].sort()).toEqual(["embedding", "identity"]);
+    expect([...lanes].sort()).toEqual(["identity"]);
     expect((await runtime.status(0, false)).workers.extraction).toEqual({ state: "unconfigured" });
     expect(await runtime.extractionTurn()).toBe("stalled");
     expect(requests).toBe(0);
@@ -343,10 +312,8 @@ dbTest("storage-backed RPCs pass through to the engine under the caller's custod
   const committed = await runtime.remember(delivery({ record: "recallable", content: "the quick brown fox" }));
   const recall = await runtime.recall({ query: "quick brown fox", limit: 5 }, autoContext);
   expect(recall.results.map(item => item.id)).toEqual([committed.id]);
-  expect(recall).toMatchObject({ renderer: "canonical-jsonl-v1", diagnostics: { pipeline: "derived-hybrid-v1", vector_reason: "not_configured", channels_used: ["bm25"] } });
+  expect(recall).toMatchObject({ renderer: "canonical-jsonl-v1", diagnostics: { pipeline: "derived-hybrid-v1", channels_used: ["bm25"] } });
   expect(await runtime.reportOutcome({ usage_id: recall.usage_id, idempotency_key: uuidv7(), reward: -1 }, autoContext)).toEqual({ reward: -1, applied: true });
-  await expect(runtime.graphEnvelope({ seed_ids: [committed.id] }, receiptContext)).rejects.toMatchObject({ code: "degree_probe_unavailable" });
-  await expect(runtime.graphEnvelope({ seed_ids: [committed.id], T: 1_757_376_000_000 }, receiptContext)).rejects.toMatchObject({ code: "degree_probe_unavailable" });
   const policyId = uuidv7();
   expect(await runtime.setPolicy({ policy_id: policyId, selector: { source: "runtime-test" }, scope: "content" }, receiptContext)).toMatchObject({ action: "deny", applied: true });
   expect(await runtime.revokePolicy({ policy_id: policyId }, receiptContext)).toMatchObject({ action: "revoke", applied: true });
@@ -355,15 +322,6 @@ dbTest("storage-backed RPCs pass through to the engine under the caller's custod
   expect(await runtime.extractionPipelineStatus(uuidv7(), receiptContext)).toMatchObject({ state: "unknown" });
   expect(await runtime.runExtractionPipeline({ task_id: uuidv7(), expected_version: 1, worker_id: "runtime-test", lease_ms: 1000 }, receiptContext)).toMatchObject({ state: "unknown" });
   await expect(runtime.createExtractionPipeline({ id: uuidv7(), generation_id: uuidv7(), source_id: committed.id }, receiptContext)).rejects.toMatchObject({ code: "extraction_not_configured" });
-  expect(await runtime.embeddingStatus(uuidv7(), receiptContext)).toMatchObject({ state: "unknown" });
-});
-
-dbTest("embedding recovery rejects a materialized Fact when the provider is not configured", async () => {
-  const installation = installationAt(await freshRoot());
-  const factId = await seedFact(installation.root);
-  const { runtime } = await boot(installation);
-  await expect(runtime.recoverEmbedding({ operation_id: uuidv7(), fact_id: factId }, receiptContext))
-    .rejects.toMatchObject({ code: "embedding_not_configured" });
 });
 
 dbTest("a prior revision denied by episode id is withheld from the primary's supersedes view", async () => {

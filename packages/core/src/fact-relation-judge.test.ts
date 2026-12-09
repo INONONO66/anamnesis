@@ -190,7 +190,6 @@ test("relation judge gates validated Facts: invalidates, chain refusal, duplicat
     expect(await f.engine.store.extractionJournal.list()).toEqual([]);
     expect(await f.engine.store.materializationState.list()).toEqual([]);
     expect(await f.query("MATCH (g:ExtractionGeneration) RETURN g.state AS state")).toEqual([{ state: "active" }]);
-    expect((await f.engine.checkConductingArcs()).issues).toEqual([]);
   } finally { await f.close(); }
 }, 180000);
 

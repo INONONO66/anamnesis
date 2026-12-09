@@ -84,7 +84,7 @@ test("pre-lineage (metadata-free) Episodes refuse semantic Facts but keep custod
   } finally { await f.close(); }
 }, 120000);
 
-test("judge-approved claims share validated Fact writes, real entities, time and conducting custody", async () => {
+test("judge-approved claims share validated Fact writes, real entities, time and custody", async () => {
   const f = await setup(true);
   try {
     const result = await f.run();
@@ -114,8 +114,6 @@ test("judge-approved claims share validated Fact writes, real entities, time and
     expect(await f.query("MATCH (:Fact)-[l:MENTIONS]->(:Entity) RETURN count(l) AS count")).toEqual([{ count: 2 }]);
     expect(await f.query("MATCH (:Fact)-[l:CONTRASTS|INVALIDATES]->(:Fact) RETURN count(l) AS count")).toEqual([{ count: 0 }]);
     expect(await f.query("MATCH (:Fact)-[l:DERIVED_FROM]->(:Episode) RETURN l.span AS span,l.evidence_text AS text")).toEqual([{ span: [0, evidence.end], text }, { span: [0, evidence.end], text }]);
-    expect((await f.engine.checkConductingArcs()).issues).toEqual([]);
-    expect(await f.query("MATCH (a:ConductingArc) RETURN count(a) AS count")).toEqual([{ count: 8 }]);
     expect(await f.run()).toEqual(result);
     expect(await f.query("MATCH (f:Fact) RETURN count(f) AS count")).toEqual([{ count: 2 }]);
     expect(await f.engine.store.materializationState.list()).toHaveLength(3);
@@ -129,7 +127,6 @@ test("judge-approved claims share validated Fact writes, real entities, time and
     expect(derived).toHaveLength(2);
     expect(derived.every(item => item.provenance.derived_from.some(source => source.id === f.source.id))).toBe(true);
     expect(derived.every(item => item.channels.includes("bm25") && item.relevance > 0)).toBe(true);
-    expect(recalled.diagnostics.ppr_used).toBe(true);
   } finally { await f.close(); }
 }, 120000);
 

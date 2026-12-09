@@ -7,7 +7,6 @@ import neo4j from "neo4j-driver";
 import { v7 as uuidv7 } from "uuid";
 import { canonicalExtractionBody, extractionBodyDigest, type Generation, type RpcRecallResult } from "@anamnesis/protocol";
 import { Engine } from "./engine.ts";
-import { EmbeddingProfile, type EmbeddingProvider } from "./embedding.ts";
 import type { ExtractionProviderInput } from "./extraction.ts";
 
 const uri = process.env.ANAMNESIS_TEST_NEO4J_URI, password = process.env.ANAMNESIS_TEST_NEO4J_PASSWORD;
@@ -16,11 +15,6 @@ const context = { principal: "installation", client_binding: uuidv7() } as const
 const now = Date.UTC(2030, 0, 1), query = "quokka";
 const older = "The quokka budget is 32k.", newer = "The quokka budget is 40k.";
 const root = await mkdtemp(join(tmpdir(), "anamnesis-recall-supersession-"));
-const provider: EmbeddingProvider = {
-  profile: EmbeddingProfile.parse({ model: "recall-supersession-fixture", model_incarnation: "e".repeat(64), dimensions: 2,
-    document_prefix: "", query_prefix: "", max_input_bytes: 8192, norm: "unit_l2", norm_tolerance: 0.001 }),
-  async embed() { return [1, 0]; },
-};
 const extractionProvider = {
   model: "recall-supersession-claim-fixture", modelIncarnation: extractionBodyDigest("recall-supersession-claim-fixture"),
   async extract(input: ExtractionProviderInput) {
@@ -32,8 +26,7 @@ const extractionProvider = {
   },
 };
 
-const engine = new Engine({ uri, password, objectsRoot: root, embeddingProvider: provider, extractionProvider,
-  clock: () => now });
+const engine = new Engine({ uri, password, objectsRoot: root, extractionProvider, clock: () => now });
 const admin = neo4j.driver(uri, neo4j.auth.basic("neo4j", password), { disableLosslessIntegers: true });
 const generation: Generation = { id: uuidv7(), stream: "extraction", incarnation: extractionProvider.modelIncarnation,
   state: "catching_up", covered_ingest_seq: 0, created_at: now, updated_at: now };
@@ -60,7 +53,6 @@ beforeAll(async () => {
     sources[key] = episode.id;
     facts[key] = await admitFact(episode.id);
   }
-  expect(await engine.drainEmbeddingOutbox()).toEqual({ drained: 2, quarantined: 0, deferred: 0, deferral_reason: null });
   // Serving selection is fixture state; this test does not bypass or exercise the activation coverage gate.
   await admin.executeQuery(`MATCH (g:ExtractionGeneration {id:$id}),(s:Meta {key:'extraction_selector'})
     SET g.state='active',g.body=$body,s.generation_id=$id,s.selector_version=1`,

@@ -68,17 +68,4 @@ refuses rather than guessing missing parent information.
 Only NEXT_EPISODE cache links are rebuilt. Original Episodes and revision
 history are preserved.
 
-## Numeric diagnostics
 
-Pure PPR now evaluates its fixed-point residual rather than returning a
-constant. It reports actual update count, total probability, and raw retained
-role-weight row totals (`rowSums`, zero for dangling rows). These row totals
-are denominators, not normalized stochastic-row sums.
-
-Role-only weights, uniform dangling redistribution, sorted accumulation,
-finite options, duplicate-node rejection, and independently calculated small
-graphs are covered by tests. This is not a GDS execution result or evidence
-that graph retrieval improves real tasks. Online recall runs this solver
-over at most 1,024 seed-adjacent arcs; the 2,000-node / 20,000-link envelope
-and the same-envelope GDS gate are roadmap targets
-([09-roadmap](09-roadmap.md#where-the-code-is-today)).

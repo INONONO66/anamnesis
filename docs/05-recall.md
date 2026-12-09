@@ -12,20 +12,18 @@ designed but not built are listed in [09-roadmap](09-roadmap.md).
 ```text
   recall(query, session?, T = now, limit = 10, window = 2, budget?, time?, order?, known_by?)
     │
-    ├─ ① pin         usage_id · T · now · policy_revision · selected generation · query embedding
+    ├─ ① pin         usage_id · T · now · policy_revision · selected generation
     │
     ├─ ② candidates  Episode: exact ID(1) · BM25(64) · session(32)
-    │                Fact:    BM25(64) · vector(64), selected generation only
+    │                Fact:    BM25(64), selected generation only
     │
-    ├─ ③ PPR         every candidate seeds uniformly; seed-adjacent ConductingArc rows (LIMIT 1024)
+    ├─ ③ fusion      RRF over channel ranks = relevance
     │
-    ├─ ④ fusion      RRF over channel ranks = relevance
+    ├─ ④ assembly    m(now), U · score · valid(T) · policy · supersedes · CONTRASTS peers · session window
     │
-    ├─ ⑤ assembly    m(now), U · score · valid(T) · policy · supersedes · CONTRASTS peers · session window
+    ├─ ⑤ packing     exact budget, whole bundles
     │
-    ├─ ⑥ packing     exact budget, whole bundles
-    │
-    └─ ⑦ response    durable Usage → results[≤ limit] · companions · context_text · diagnostics
+    └─ ⑥ response    durable Usage → results[≤ limit] · companions · context_text · diagnostics
 ```
 
 ## 1. Pin
@@ -38,12 +36,11 @@ These are fixed for one request.
 | `T` | Snapshot time. Defaults to now. For a question about the past the caller supplies it |
 | `now` | Server ms. Reference for forgetting (docs/04 §4) |
 | `policy_revision` | Current suppression policy, whatever `T` is |
-| selected generation | The extraction generation the selector points at. Fact channels and PPR read only it |
+| selected generation | The extraction generation the selector points at. Fact channels read only it |
 | request options | `session`, `limit` (0..64, default 10), `window` (0..8, default 2), `budget`, `time`, `order`, `known_by` |
-| query embedding | One provider call on the caller's verbatim query with the profile's query prefix. On failure the vector channel is absent |
 
 The query text is used **as the caller wrote it** (D48). BM25 runs on that
-exact string and the vector channel embeds the same string. The daemon never
+exact string. The daemon never
 translates the query and never issues a second generated query. The offline
 comparison behind that default is in
 [research/retrieval-fusion](research/retrieval-fusion.md); it measured 20/20
@@ -78,49 +75,29 @@ timestamp, not a second time axis (D57).
 | `bm25` | Episode | fulltext `element_content` (cjk analyzer) | 64 | Lucene score DESC, id ASC |
 | `session` | Episode | latest Episodes of the request's `session` | 32 | `time_utc DESC, ingest_seq DESC, id ASC` |
 | `bm25` | Fact | fulltext `element_content`, selected generation | 64 | Lucene score DESC, id ASC |
-| `vector` | Fact | `vec_fact_<profileId>`, selected generation | 64 | cosine DESC, id ASC |
 
 - `identity` is an exact Episode-ID lookup. Diagnostics name it
   `identity_mode: "exact_episode_id"`. It isn't an Entity or person channel.
-- Fulltext and vector queries over-fetch 256 rows and filter down to 64. If
-  fewer survive, recall proceeds with what it has. An empty Lucene query
-  leaves BM25 absent.
-- A vector row counts only when its `profile_id`, `input_revision` and
-  `input_digest` still match the Fact, so a stale vector can't surface a
-  changed Fact.
+- Fulltext queries over-fetch 256 rows and filter down to 64. If fewer
+  survive, recall proceeds with what it has. An empty Lucene query leaves
+  BM25 absent.
 - Every Episode channel requires the Episode to be visible at T, known at
   `known_by`, inside the `time` window, not selected by an active deny and not
   invalidated by an effective known revision. Every Fact channel requires the
   selected generation, the `time` window and `valid(T)` (docs/03 §4, §7).
 - Source policy for a Fact is checked at assembly, not in the channel
-  predicate: a Fact with a denied source can be a candidate and a seed, and is
-  dropped before it can be returned.
+  predicate: a Fact with a denied source can be a candidate, and is dropped
+  before it can be returned.
 - Episodes and Facts share these channels and caps whatever language they are
-  stored in. There is no language quota and no translated candidate set. A
-  Fact with no vector is absent from the vector channel only.
+  stored in. There is no language quota and no translated candidate set.
 - An assistant Episode with unknown or truncated lineage produces no Facts
   (docs/01 §3.3), so nothing derived from it reaches the Fact channels.
 
-## 3. Seeds
+## 3–5. No graph traversal
 
-Every distinct candidate, Episode or Fact, seeds PPR with weight 1. The solver
-normalizes the seed vector. There is no seed ranking, cap or degree damping.
-
-## 4–5. Envelope and PPR
-
-Recall reads the ConductingArc rows of the selected generation whose
-`source_id` or `peer_id` is a seed, `LIMIT 1024`, and runs the CSR solver over
-the seeds plus the endpoints of those rows. Solver defaults are `α = 0.85`,
-iterate-delta tolerance `1e-4` and at most 64 iterations; every role has
-weight 1 (docs/06 §4, §5). The solve has no deadline: its input is bounded and
-a deadline would make the same input produce different output.
-
-PPR is absent when no extraction generation is selected or nothing seeds it;
-diagnostics then report `ppr_used: false` and recall uses channel ranks alone.
-
-The `graph.envelope` RPC and its ordered ConductingArc probes are a separate
-diagnostic surface ([06-envelope-ppr](06-envelope-ppr.md)). Recall doesn't
-call it.
+Recall seeds nothing and reads no arcs. Personalized PageRank, its
+ConductingArc cache and the vector channel were removed by D63; a removed
+mechanism returns only with an evaluation that beats the BM25 baseline.
 
 ## 6. Fusion and assembly
 
@@ -128,14 +105,13 @@ call it.
 
 ```text
   relevance(x) = Σ_L  w_L / (60 + rank_L(x))
-                 L ∈ { vector .25, bm25 .25, ppr .30, session .15, identity .05 }
+                 L ∈ { bm25 .25, session .15, identity .05 }
                  weights of absent lists are redistributed proportionally to the rest
 ```
 
-RRF uses ranks only, because cosine, Lucene and PPR mass have no common unit.
+RRF uses ranks only, because Lucene scores are not comparable across channels.
 `rank_L` starts at 1. Episodes fuse the `identity`, `bm25` and `session` lists.
-Facts fuse `bm25`, `vector` and a `ppr` list: the candidate Facts with positive
-PPR mass, by mass DESC then id ASC. With normalized nonnegative weights,
+Facts fuse their `bm25` list. With normalized nonnegative weights,
 `0 < relevance <= 1/61` for a present item. The weights are assumptions, not
 measured values.
 
@@ -195,7 +171,7 @@ with the wall clock.
     "supersedes": [], "supersedes_redacted": false,
     "contrasts": [], "warnings": []
   },
-  "channels": ["vector", "bm25", "ppr"]
+  "channels": ["bm25"]
 }
 ```
 
@@ -244,7 +220,7 @@ Unknown units, malformed Unicode and token budgets with a missing, unknown or
 unpinned tokenizer ID are rejected. `tokenizer_id` is allowed only for
 `tokens`. Nothing is estimated and nothing falls back to bytes. Installing a
 tokenizer is described in
-[embedding-recall](../app/anamnesis/embedding-recall.md).
+[recall-budget](../app/anamnesis/recall-budget.md).
 
 `context_text` is rendered by `canonical-jsonl-v1`: LF-separated records, no
 trailing LF, each the canonical JSON of one final result item with its content
@@ -318,10 +294,8 @@ or storage failures reject without context.
 
 | Situation | Behavior | Reported as |
 |---|---|---|
-| No embedding provider | vector channel absent | `vector_reason: not_configured` |
-| Query embedding fails | vector channel absent | `vector_reason: provider_unavailable`, `provider_rejected`, `profile_mismatch`, `invalid_vector` or `input_too_large` |
 | Empty Lucene query | BM25 absent | `channels_used` lacks `bm25` |
-| No selected generation, or no candidates | PPR absent | `ppr_used: false` |
+| No selected generation | Fact channel absent | no Fact results |
 | Bundle doesn't fit the budget | that primary is skipped, later ones are tried | `skipped_bundles` |
 | Policy authority unavailable | reject without context | `policy_unavailable` |
 | Graph or index failure, Neo4j unavailable, Usage can't be persisted | reject without context | `storage_unavailable` or the failing error |
@@ -335,18 +309,14 @@ and can receive a verdict. No successful recall has a null `usage_id`.
 {"diagnostics": {
   "pipeline": "derived-hybrid-v1",
   "now": 1725000000123, "T": 1725000000000, "policy_revision": 7,
-  "channels_used": ["vector", "bm25", "session", "ppr"],
-  "vector_reason": "available",
-  "embedding_profile_id": "16d404a70ca92beccbe06fae1c1bc400d924223a09c498c7f01278b0f795405b",
+  "channels_used": ["bm25", "session"],
   "candidate_count": 97, "skipped_bundles": 0,
-  "ppr_used": true, "identity_mode": "exact_episode_id"
+  "identity_mode": "exact_episode_id"
 }}
 ```
 
-These are bounded machine values, never source text. `vector_reason` is
-`not_configured`, `not_requested`, `provider_unavailable`,
-`provider_rejected`, `profile_mismatch`, `invalid_vector`, `input_too_large`
-or `available`. Usage holds no copy of the diagnostics.
+These are bounded machine values, never source text. Usage holds no copy of
+the diagnostics.
 
 No latency number in this set is a production measurement. The recall
 harness and its BM25 baseline are in `scripts/eval/`.
@@ -360,10 +330,9 @@ credit rule docs/04 §5.
 
 ## 11. Determinism
 
-The same captured inputs produce the same ordered context: the solver uses a
-sorted CSR, ties break by ID, and the iteration cap and tolerance are fixed
-(docs/06 §7). `structure_revision` is not a replay token. An ANN index
-rebuild, a new vector, a concurrent Hit or a different `now` can change a
-result without changing it. Usage captures the ordered selected primaries,
+The same captured inputs produce the same ordered context: ranks are fused
+with fixed weights and ties break by ID. `structure_revision` is not a replay
+token. A fulltext index rebuild, a concurrent Hit or a different `now` can
+change a result without changing it. Usage captures the ordered selected primaries,
 their source Episodes and the policy revision. It doesn't keep the response or
 the inputs needed to rerun ranking.

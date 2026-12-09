@@ -4,13 +4,14 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtractionDialect, ExtractionScope } from "@anamnesis/core";
-import { RpcEmbeddingAttempt, RpcExtractionPacing, RpcStatusResult } from "@anamnesis/protocol";
+import { RoomAssignment, RpcExtractionPacing, RpcStatusResult } from "@anamnesis/protocol";
 
 // Reuse the protocol's Zod schemas; the app has no independent Zod dependency.
-const providerUrl = RpcEmbeddingAttempt.shape.model.refine(value => URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol));
-const providerName = RpcEmbeddingAttempt.shape.model.trim().min(1).max(256);
-const providerSecret = RpcEmbeddingAttempt.shape.model.refine(value => !/[\r\n]/.test(value));
-const providerPath = RpcEmbeddingAttempt.shape.model;
+const identifier = RoomAssignment.shape.source, emptyObject = RoomAssignment.pick({});
+const providerUrl = identifier.refine(value => URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol));
+const providerName = identifier.trim().min(1).max(256);
+const providerSecret = identifier.refine(value => !/[\r\n]/.test(value));
+const providerPath = identifier;
 export const DEFAULT_EXTRACTION_PROMPT_FILE = fileURLToPath(new URL("./prompts/extract-claims.v3.md", import.meta.url));
 export const DEFAULT_RELATION_PROMPT_FILE = fileURLToPath(new URL("./prompts/judge-relations.v1.md", import.meta.url));
 const DEFAULT_IDENTITY_PROMPT_FILE = fileURLToPath(new URL("./prompts/judge-identity.v1.md", import.meta.url));
@@ -23,11 +24,7 @@ const numeric = (value: string | undefined) => {
   if (value.trim() === "") return NaN;
   return Number(value);
 };
-const ProviderEnvironment = RpcEmbeddingAttempt.pick({}).strip().extend({
-  ANAMNESIS_EMBEDDING_BASE_URL: providerUrl.optional(),
-  ANAMNESIS_EMBEDDING_MODEL: providerName.default("Qwen3-Embedding-0.6B"),
-  ANAMNESIS_EMBEDDING_DIMENSIONS: RpcEmbeddingAttempt.shape.dimensions.default(1024),
-  ANAMNESIS_EMBEDDING_API_KEY: providerSecret.optional(),
+const ProviderEnvironment = emptyObject.strip().extend({
   ANAMNESIS_LLM_BASE_URL: providerUrl.optional(),
   ANAMNESIS_LLM_API_KEY_FILE: providerPath.optional(),
   ANAMNESIS_LLM_MODEL: providerName.default("claude-haiku-4-5"),
@@ -62,9 +59,9 @@ export function identityOwners(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /** `{"sources": [...], "rooms": [{"source", "room"}]}`: every Episode of a listed source, plus the listed rooms. */
-const ExtractionScopeFile = RpcEmbeddingAttempt.pick({}).strict().extend({
+const ExtractionScopeFile = emptyObject.strict().extend({
   sources: providerName.array().max(64),
-  rooms: RpcEmbeddingAttempt.pick({}).strict().extend({ source: providerName, room: providerName }).array().max(100000),
+  rooms: emptyObject.strict().extend({ source: providerName, room: providerName }).array().max(100000),
 });
 async function readExtractionScope(path: string): Promise<ExtractionScope> {
   let value: unknown;
@@ -78,11 +75,7 @@ async function readExtractionScope(path: string): Promise<ExtractionScope> {
 /** Load once at provider startup. Absent base URLs leave legacy provider selection unchanged.
  * Secrets are never included in validation errors; callers must not log this result. */
 export async function loadProviderConfig(env: NodeJS.ProcessEnv = process.env) {
-  const embeddingEnabled = env["ANAMNESIS_EMBEDDING_BASE_URL"] !== undefined;
   const parsed = ProviderEnvironment.safeParse({ ...env,
-    ANAMNESIS_EMBEDDING_MODEL: embeddingEnabled ? env["ANAMNESIS_EMBEDDING_MODEL"] : undefined,
-    ANAMNESIS_EMBEDDING_API_KEY: embeddingEnabled ? env["ANAMNESIS_EMBEDDING_API_KEY"] : undefined,
-    ANAMNESIS_EMBEDDING_DIMENSIONS: !embeddingEnabled || env["ANAMNESIS_EMBEDDING_DIMENSIONS"] === undefined ? undefined : Number(env["ANAMNESIS_EMBEDDING_DIMENSIONS"]),
     ANAMNESIS_EXTRACTION_MAX_IN_FLIGHT: numeric(env["ANAMNESIS_EXTRACTION_MAX_IN_FLIGHT"]),
     ANAMNESIS_LLM_MIN_INTERVAL_MS: numeric(env["ANAMNESIS_LLM_MIN_INTERVAL_MS"]),
     ANAMNESIS_LLM_JITTER_FRACTION: numeric(env["ANAMNESIS_LLM_JITTER_FRACTION"]),
@@ -95,7 +88,7 @@ export async function loadProviderConfig(env: NodeJS.ProcessEnv = process.env) {
     let value: unknown;
     try { value = JSON.parse(await fs.readFile(config.ANAMNESIS_LLM_API_KEY_FILE, "utf8")); }
     catch { throw new Error("unable to read ANAMNESIS_LLM_API_KEY_FILE as JSON"); }
-    const key = RpcEmbeddingAttempt.pick({}).strip().extend({ bearer: providerSecret }).safeParse(value);
+    const key = emptyObject.strip().extend({ bearer: providerSecret }).safeParse(value);
     if (!key.success) throw new Error("invalid bearer in ANAMNESIS_LLM_API_KEY_FILE");
     apiKey = key.data.bearer;
   }
@@ -109,12 +102,6 @@ export async function loadProviderConfig(env: NodeJS.ProcessEnv = process.env) {
     ? { kind: "jev" as const, keyFile: config.ANAMNESIS_JEV_GATE_KEY_FILE, threshold: config.ANAMNESIS_EXTRACTION_GATE_THRESHOLD }
     : { kind: "off" as const };
   return {
-    embedding: config.ANAMNESIS_EMBEDDING_BASE_URL === undefined ? undefined : {
-      baseUrl: config.ANAMNESIS_EMBEDDING_BASE_URL,
-      model: config.ANAMNESIS_EMBEDDING_MODEL,
-      dimensions: config.ANAMNESIS_EMBEDDING_DIMENSIONS,
-      ...(config.ANAMNESIS_EMBEDDING_API_KEY === undefined ? {} : { apiKey: config.ANAMNESIS_EMBEDDING_API_KEY }),
-    },
     llm: { baseUrl: config.ANAMNESIS_LLM_BASE_URL, model: config.ANAMNESIS_LLM_MODEL,
       dialect: config.ANAMNESIS_LLM_DIALECT ?? (config.ANAMNESIS_LLM_MODEL.startsWith("claude") ? "anthropic_messages" : "openai_chat"),
       ...(apiKey === undefined ? {} : { apiKey }) },

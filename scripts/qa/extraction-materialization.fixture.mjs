@@ -112,12 +112,8 @@ test('production extraction writes Facts that remain servable on the Node daemon
   assert.equal(physical.to, source.id);
   assert.deepEqual(stored[0].link.span, [0, Buffer.byteLength(text)]);
   assert.equal(stored[0].link.generation, generation.id);
-  const arcs = await query('MATCH (a:ConductingArc {link_id:$id}) RETURN properties(a) AS arc ORDER BY a.source_id', { id: first.link_id });
-  assert.equal(arcs.length, 2);
-  assert.deepEqual(new Set(arcs.map(row => row.arc.source_id)), new Set([first.fact_id, source.id]));
-  assert.ok(arcs.every(row => row.arc.generation === generation.id));
   assert.deepEqual(await query('MATCH (e:Episode {id:$id}) RETURN properties(e) AS episode', { id: source.id }), original);
-  console.log(JSON.stringify({ checkpoint: 'materialization-positive', ...first, schema_decoded: true, physical_link: physical, endpoint_rows: arcs }));
+  console.log(JSON.stringify({ checkpoint: 'materialization-positive', ...first, schema_decoded: true, physical_link: physical }));
 
   await engine.close(); engine = new Engine(engineOptions);
   await engine.init(); await engine.claimWriterEpoch();
@@ -145,8 +141,6 @@ test('production extraction writes Facts that remain servable on the Node daemon
   assert.equal(derived.length, 1);
   assert.equal(derived[0].id, first.fact_id);
   assert.equal(serving.diagnostics.pipeline, 'derived-hybrid-v1');
-  // Any hit under a selected generation seeds the in-process PPR solve, so derived recall reports it.
-  assert.equal(serving.diagnostics.ppr_used, true);
   assert.equal(serving.diagnostics.identity_mode, 'exact_episode_id');
   const usage = (await query('MATCH (u:Usage {usage_id:$id}) RETURN u.selection AS selection,u.lineage_selection AS lineage', { id: serving.usage_id }))[0];
   assert.deepEqual(JSON.parse(usage.selection), serving.results.map(({id,sources}) => ({id,sources})));
@@ -173,15 +167,11 @@ test('production extraction writes Facts that remain servable on the Node daemon
   const [entityFact] = (await engine.store.materializationState.byOccurrence(extractionBodyDigest([otherGeneration.id, entitySource.id]))).fact_ids;
   const [mention] = await engine.store.linksOf(entityFact, 'MENTIONS');
   assert.equal(MemoryElement.parse(await engine.store.getElement(MemoryLink.parse(mention).to)).schema, 'anamnesis.entity/1');
-  assert.equal((await query('MATCH (a:ConductingArc {link_id:$id}) RETURN a', { id: mention.id })).length, 2);
 
-  const report = await engine.verifyConductingArcs();
-  assert.deepEqual(report.issues, []);
   // Keep direct assertions before handing the store to the daemon.
   assert.equal((await engine.store.verify()).filter(issue => issue.kind !== 'semantic-ineligibility').length, 0);
   const recall = await engine.recallHybrid({ query: text, limit: 64 }, context);
   assert.ok(recall.results.some(item => item.kind === 'Fact')); assert.ok(recall.results.some(item => item.kind === 'Episode'));
-  assert.equal(recall.diagnostics.ppr_used, true); // seeded by the Fact and Episode hits above
   assert.equal((await engine.readExtractionSelection(context)).generation_id, generation.id);
   await engine.close(); engine = undefined;
   // Hand the persisted active generation to the real Node daemon and query over

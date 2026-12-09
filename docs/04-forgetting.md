@@ -205,9 +205,8 @@ solver and retention functions reject nonfinite or out-of-range inputs with a
 `RangeError`. If `DECAY` is refitted while keeping `R(S,S)=0.9`, derive
 `FACTOR=0.9^(1/DECAY)−1`; fitting both independently would redefine S.
 
-No constant here is fitted. What the frozen development screens do and don't
-establish is in [07-gds-validation](07-gds-validation.md) §7, and the
-calibration work is listed in [09-roadmap](09-roadmap.md). An unreported
+No constant here is fitted. The calibration work is listed in
+[09-roadmap](09-roadmap.md). An unreported
 Usage is missing data, not a failure, and a zero reward is an observed neutral
 outcome.
 

@@ -1,9 +1,5 @@
 export { Store, GenerationReadinessError } from "./store.ts";
 export type { AuthoritySnapshot } from "./store.ts";
-export { EmbeddingConfig, EmbeddingProfile, HttpEmbeddingProvider, embeddingProfileId, validateVector } from "./embedding.ts";
-export type { EmbeddingProvider } from "./embedding.ts";
-export { OpenAiEmbeddingProvider } from "./openai-embedding-provider.ts";
-export type { OpenAiEmbeddingProviderOptions, OpenAiEmbeddingResult } from "./openai-embedding-provider.ts";
 export { admittedBudget, packRecall, renderContext } from "./recall.ts";
 export type {
   StoreOptions,
@@ -21,8 +17,6 @@ export type { EngineOptions } from "./engine.ts";
 export { EpisodeJournal, journaledRemember } from "./journal.ts";
 export { ExtractionJournal, type ExtractionJournalEntry } from "./store/extraction-journal.ts";
 export { replayDynamics } from "./dynamics/state.ts";
-export { solvePpr, exportFixedCsr, solveFixedCsr } from "./dynamics/ppr.ts";
-export type { FixedCsr } from "./dynamics/ppr.ts";
 export type { DynamicsEvent } from "./dynamics/state.ts";
 export type { ReplayOptions } from "./journal.ts";
 export { type InstallationContext } from "./store/policy.ts";

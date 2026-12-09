@@ -63,6 +63,9 @@ English-extraction receipts. Inputs and the report contain private source
 material and stay outside git. Every input file's SHA-256 is included in
 the output report.
 
+The runner and its test lived in `scripts/research/` until D63 removed that
+directory; recover them with `git show 32f9ff6:scripts/research/retrieval-fusion.mjs`.
+
 ```sh
 bun scripts/research/retrieval-fusion.mjs \
   --manifest /path/to/manifest.json \

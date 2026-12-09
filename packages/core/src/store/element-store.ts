@@ -3,15 +3,14 @@ import { v7 as uuidv7 } from "uuid";
 import { LINK_LATTICE, MemoryElement, MemoryLink, type MemoryElementInput, type MemoryLinkInput, type LinkRole, type TimePoint } from "@anamnesis/protocol";
 import { EchoLineage, EpisodeLineageError, parseEpisodeLineage, type EpisodeLineageInput } from "@anamnesis/protocol";
 import { extractionBodyDigest } from "@anamnesis/protocol";
-import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./conducting.ts";
-import { CONDUCTING_ROLES, celestialOf, carriesTime, labelClause, toUtc } from "./schema.ts";
+import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./topology.ts";
+import { celestialOf, carriesTime, labelClause, toUtc } from "./schema.ts";
 import { sha256, CANONICAL_DIGEST, StorageContractError, elementDigest, verifyLineageRetry, tupleHash, originKey, sessionKey, linkIdemKey } from "./digest.ts";
 import { receiptTime } from "./receipts.ts";
 import { requireInstallation } from "./policy.ts";
 import { type ElementNode, type LinkRelationship, type ElementWriteOptions, recordsToObjects, nodeProps, relProps, toElement } from "./records.ts";
 import type { StoreCore } from "./core.ts";
 import type { ReceiptStore } from "./receipt-store.ts";
-import type { ConductingStore } from "./conducting-store.ts";
 import { episodeRoom, type EpisodeDerivedStore } from "./episode-derived.ts";
 
 export interface PutResult {
@@ -86,7 +85,7 @@ function lineageColumns({ episode_id: _episodeId, complete, ...columns }: EchoLi
 }
 
 export class ElementStore {
-  constructor(private readonly core: StoreCore, private readonly receipts: ReceiptStore, private readonly conducting: ConductingStore, private readonly episodeDerived: EpisodeDerivedStore) {}
+  constructor(private readonly core: StoreCore, private readonly receipts: ReceiptStore, private readonly episodeDerived: EpisodeDerivedStore) {}
 
   async putElement(
     input: MemoryElementInput,
@@ -371,10 +370,9 @@ export class ElementStore {
     const found = neighbours.records[0]!;
     const predecessor = found.get("predecessor"), successor = found.get("successor");
     if (successor !== null && found.get("successorPrevious") === null) {
-      const removed = await tx.run<{ id: string }>(
+      await tx.run(
         `MATCH (p:Element:Episode {id: $predecessor})-[l:NEXT_EPISODE]->(s:Element:Episode {id: $successor})
-         RETURN l.id AS id`, { predecessor, successor });
-      await this.conducting.deleteTopologyLinksTx(tx, removed.records.map(row => row.get("id")));
+         DELETE l`, { predecessor, successor });
       await this.mergeTopologyTx(tx, { from: id, to: successor, sessionKey });
     }
     // Episodes always carry time, so the time_utc predicate below only completes the index hint.
@@ -389,19 +387,15 @@ export class ElementStore {
     }
   }
   private async mergeTopologyTx(tx: ManagedTransaction, edge: { from: string; to: string; sessionKey: string }): Promise<void> {
-    const result = await tx.run<{ id: string }>(
+    await tx.run(
       `MATCH (p:Element:Episode {id: $from}), (e:Element:Episode {id: $to})
        MERGE (p)-[l:NEXT_EPISODE]->(e)
        ON CREATE SET l.id = $linkId, l.idem_key = $idemKey,
          l.content = CASE WHEN e.topology_previous_record IS NULL
            THEN 'This is the next episode in the same session'
            ELSE 'This episode follows the explicitly selected parent record' END,
-         l.weight = 1.0
-       RETURN l.id AS id`,
+         l.weight = 1.0`,
       { ...edge, linkId: uuidv7(), idemKey: tupleHash([edge.sessionKey, edge.from, edge.to]) });
-    if (result.summary.counters.updates().relationshipsCreated > 0) {
-      await this.conducting.appendConductingTx(tx, "NEXT_EPISODE", result.records[0]!.get("id"));
-    }
   }
   /** Only cache links are replaced. Legacy explicit parents were not persisted,
    * so rebuilding unmarked rows would invent provenance; require journal recovery.
@@ -415,8 +409,7 @@ export class ElementStore {
       for (const row of rows) {
         if (row.version !== 1) throw new StorageContractError("unsupported_topology_format", row.id);
       }
-      const removed = await tx.run<{ id: string }>(`MATCH ()-[l:NEXT_EPISODE]->() RETURN l.id AS id`);
-      await this.conducting.deleteTopologyLinksTx(tx, removed.records.map(row => row.get("id")));
+      await tx.run(`MATCH ()-[l:NEXT_EPISODE]->() DELETE l`);
       for (const row of rows) {
         for (const parent of row.parents) {
           await this.mergeTopologyTx(tx, { from: parent, to: row.id, sessionKey: row.sessionKey });
@@ -474,9 +467,6 @@ export class ElementStore {
         role: link.role,
       },
     );
-    if (res.summary.counters.updates().relationshipsCreated > 0 && CONDUCTING_ROLES.some(role => role === link.role)) {
-      await this.conducting.appendConductingTx(tx, link.role, res.records[0]!.get("id"));
-    }
     return recordsToObjects(res.records);
   }
   async getElement(id: string): Promise<MemoryElement | null> {

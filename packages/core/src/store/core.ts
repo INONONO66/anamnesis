@@ -5,13 +5,11 @@ import { join } from "node:path";
 import { Generation, type ModelTask, type ExtractionAttempt, type ExtractionJudgeInput } from "@anamnesis/protocol";
 import { ObjectStore } from "../objects.ts";
 import { z } from "zod";
-import { type EmbeddingProvider } from "../embedding.ts";
 import { type Tokenizers } from "../recall.ts";
 import { sha256, canonicalJson } from "./digest.ts";
 import { receiptTime, ReceiptError } from "./receipts.ts";
 import { type InstallationContext, PolicyEvent, policySelector, policyBody, type PolicyState, requireInstallation } from "./policy.ts";
 import { type QueryParameters, recordsToObjects } from "./records.ts";
-import { EmbeddingLedger } from "./embedding-ledger.ts";
 import { ExtractionJournal, journalAttempt } from "./extraction-journal.ts";
 import { MaterializationState } from "./materialization-state.ts";
 
@@ -23,8 +21,6 @@ export interface StoreOptions {
   objectsRoot?: string;
   /** Server clock only, never accepted from a feedback request. */
   clock?: () => number;
-  embeddingProvider?: EmbeddingProvider;
-  embeddingLedgerPath?: string;
   extractionJournalPath?: string;
   materializationStatePath?: string;
   audit?: (event: string, fields: Record<string, unknown>) => void;
@@ -71,8 +67,6 @@ export class StoreCore {
   readonly objects: ObjectStore;
   writerEpoch: number | undefined;
   readonly clock: () => number;
-  readonly embeddingProvider: EmbeddingProvider | undefined;
-  readonly embeddingLedger: EmbeddingLedger;
   readonly extractionJournal: ExtractionJournal;
   readonly materializationState: MaterializationState;
   readonly audit: (event: string, fields: Record<string, unknown>) => void;
@@ -82,8 +76,6 @@ export class StoreCore {
   constructor(opts: StoreOptions, driver?: Driver) {
     this.clock = opts.clock ?? Date.now;
     this.relationJudge = opts.relationJudge ?? false;
-    this.embeddingProvider = opts.embeddingProvider;
-    this.embeddingLedger = new EmbeddingLedger(opts.embeddingLedgerPath);
     this.extractionJournal = new ExtractionJournal(opts.extractionJournalPath);
     this.materializationState = new MaterializationState(opts.materializationStatePath);
     this.audit = opts.audit ?? (() => {});
@@ -157,6 +149,12 @@ export class StoreCore {
       }
     }
   }
+  /** An implicit transaction: the only kind that may run `CALL { ... } IN TRANSACTIONS` batches. */
+  async runBatched(cypher: string): Promise<void> {
+    const session = this.driver.session({ database: this.database });
+    try { await session.run(cypher); }
+    finally { await session.close(); }
+  }
   async withReadTx<Result>(
     work: (tx: ManagedTransaction) => Promise<Result>,
   ): Promise<Result> {
@@ -174,7 +172,7 @@ export class StoreCore {
         if (epoch === undefined) {
           // Compatibility Store writers also serialize physical/cache changes.
           await tx.run(`MERGE (m:Meta {key:'meta'}) ON CREATE SET m.ingest_seq=0
-            SET m.conducting_write_lock=true REMOVE m.conducting_write_lock`);
+            SET m.write_lock=true REMOVE m.write_lock`);
         } else {
           // Acquire Meta's write lock before reading the epoch, and hold it
           // through commit against concurrent claims.

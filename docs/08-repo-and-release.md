@@ -5,8 +5,7 @@
 The code is TypeScript only.
 
 - Storage, indexes and pattern matching are Neo4j's job. The numeric work the
-  engine does itself (local PPR, forgetting, RRF) is size-bounded and runs on
-  `Float64Array`. Everything else is orchestration and I/O.
+  engine does itself (forgetting, RRF) is size-bounded. Everything else is orchestration and I/O.
 - One toolchain, no contract codegen across languages, no native build matrix.
 - If a real numeric bottleneck appears, only `packages/core/src/dynamics/` is
   swapped for a native implementation behind its interface. That seam is the
@@ -22,10 +21,10 @@ anamnesis/
 │   │   ├── src/                # element, link, rpc, extraction, lineage, materialization ...
 │   │   ├── schemas/*.schema.json   # exported artifacts (committed)
 │   │   └── scripts/export-schemas.ts
-│   └── core/                   # Neo4j store, write path, recall, extraction, embedding, identity, objects
-│       └── src/dynamics/       # pure functions: retention, adoption, PPR, RRF, budget. No Neo4j dependency
+│   └── core/                   # Neo4j store, write path, recall, extraction, identity, objects
+│       └── src/dynamics/       # pure functions: retention, adoption, RRF, budget. No Neo4j dependency
 ├── app/anamnesis/              # daemon, ops CLI, client, wire framing, runtime, backup/restore
-├── scripts/                    # migrate, backup, qa runners, eval harness, gates, research
+├── scripts/                    # migrate, backup, qa runners, eval harness, gates
 └── deploy/vm/                  # systemd units, env example, backup and health scripts
 ```
 
@@ -34,15 +33,15 @@ lives in `app/anamnesis`. Harnesses that inject or retrieve text live in
 separate repositories and attach over the RPC contract (D39). `remember`,
 `recall`, `report_outcome` and the policy RPCs are API-only. The ops CLI
 (`anamnesis-ops`) covers operation: `up`, `down`, `foreground`, `managed`,
-`status`, `verify`, `backup`, `restore`, `load`, `extract`, `embed`,
-`embed-requeue`, `recall` for inspection, `projection write` and the
+`status`, `verify`, `backup`, `restore`, `load`, `extract`, `recall` for
+inspection, `projection write` and the
 identity, people, spaces and replies commands. A harness supplies
 `origin_role` and, for an assistant turn that received anamnesis context,
 `lineage_mode: "receipts"` with its parent Usage IDs. That literal names
 parent-Usage lineage; the daemon verifies it against the authenticated caller
 and never infers lineage from text (D49).
 
-`dynamics` having no Neo4j dependency is what lets the forgetting, PPR and
+`dynamics` having no Neo4j dependency is what lets the forgetting and
 ordering fixtures run without a container.
 
 ## Contract: zod is the source of truth
@@ -69,13 +68,11 @@ are versioned by `Meta.schema_version` (`packages/core/src/schema-migrations.ts`
   prompt files copied beside them.
 - **No native dependencies**: the store is a Neo4j server and neo4j-driver is
   pure JS.
-- **Floating point**: PPR uses only `+ × ÷` and is bit-reproducible. Mass
-  and retention use `Math.pow` and carry a 1e-12 cross-runtime tolerance
-  (docs/06 §7).
+- **Floating point**: mass and retention use `Math.pow` and carry a 1e-12
+  cross-runtime tolerance.
 - **Tokenizers are optional and pinned.** A `tokens` budget is accepted only
   when the named `tokenizer_id` is installed and pinned by digest; an unknown
   ID is rejected. There is no estimate of any kind (D44).
-- **GDS is pinned** to 2.13.12 in validation containers (docs/07 §1).
 
 ## Distribution
 
@@ -88,7 +85,17 @@ in [app/anamnesis](../app/anamnesis/README.md). The data layout is docs/01
 
 ## CI (GitHub Actions)
 
-No workflow files exist. The gating commands are listed in docs/07 §6.
+No workflow files exist. These are the commands that gate a change:
+
+| Command | What it runs |
+|---|---|
+| `bun run gate` | `tsc --build`, ESLint, knip, madge (no import cycles), the `any`/`unknown` gate, jscpd (no duplication) and `bun test --coverage` over `scripts/qa/pure-tests.txt` |
+| `bun run test` | builds the runtime, then the `foundation` case of `scripts/qa/runtime-scenarios.ts`: every test under `packages/` and `scripts/qa/` plus the two runtime test roots |
+| `bun scripts/qa/runtime-scenarios.ts --case <name>` | one named scenario set (`CASE_TEST_PATHS`), including the owned-Neo4j cases; run database cases serially |
+| `bun run schemas` | regenerates `packages/protocol/schemas/`; a diff after it means the committed schemas are stale |
+| `bun run test:runtime` | the built Node process tests in `app/anamnesis/process.test.mjs` |
+
+A behavior not covered by a test in these runs is not a gate.
 
 ## Versioning
 
@@ -97,8 +104,7 @@ the daemon and clients ship together, so independent versioning would add
 nothing. `hello` carries the RPC version (`version: 2`). Other versions are
 recorded on data, not on packages: `Meta.schema_version`, the stored
 `episode_digest_version`, the extraction generation's configuration
-(including `fact_language_policy`), the embedding `profileId` on vectors and
-indexes, the `tokenizer_id` digest in each token-budget response, and the
+(including `fact_language_policy`), the `tokenizer_id` digest in each token-budget response, and the
 policy revision on each Usage (D48, D49, D62). Changing a generation's
 configuration means a new generation, never an in-place rewrite.
 

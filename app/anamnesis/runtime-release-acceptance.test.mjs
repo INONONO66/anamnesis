@@ -11,7 +11,6 @@ const env = { ...process.env, G003_PUBLICATION_BUNDLE: join(evidence, 'fixture.m
   TOKENIZER_EVIDENCE: evidence, TOKENIZER_PHASE: 'green', TOKENIZER_COLLISIONS: '0' };
 const surfaces = [
   ['app/anamnesis/recall-publication.surface.mjs'],
-  ['app/anamnesis/embedding-recall.surface.mjs'],
   ['app/anamnesis/tokenizer.surface.mjs'],
 ];
 for (const args of surfaces) {

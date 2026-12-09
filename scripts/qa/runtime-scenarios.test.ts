@@ -44,12 +44,8 @@ const scenarioFiles = {
     "./packages/core/src/legacy-integrity.test.ts",
     "./packages/core/src/storage-contract.test.ts",
   ],
-  "fact-embedding-recovery": [
-    "./packages/core/src/embedding-recall.test.ts",
-    "./scripts/qa/embedding-recall-runtime.test.ts",
-  ],
   "exact-budget": [
-    "./packages/core/src/embedding-recall.test.ts",
+    "./packages/core/src/recall-budget.test.ts",
     "./scripts/qa/recall-tokenizer-runtime.test.ts",
   ],
   "receipt-policy-transaction": [
@@ -65,9 +61,6 @@ const scenarioFiles = {
   "extraction-dispositions": ["./scripts/qa/extraction-audit.test.ts"],
   "generation-model-cutover": ["./scripts/qa/extraction-generation-lifecycle.test.ts"],
   "coverage-reader-aba": ["./scripts/qa/extraction-generation-lifecycle.test.ts"],
-  "envelope-access-plan": ["./scripts/qa/graph-envelope-access.test.mjs"],
-  "gds-solver-20": ["./scripts/qa/gds-solver-20.test.ts"],
-  "derived-recall": ["./scripts/qa/graph-ppr-real.test.mjs"],
   "archive-authority": ["./app/anamnesis/archive-manifest.test.mjs"],
   "restore-activation": ["./app/anamnesis/restore-authority.test.mjs"],
   "restore-source-rebind": ["./app/anamnesis/backup-operation.test.mjs"],

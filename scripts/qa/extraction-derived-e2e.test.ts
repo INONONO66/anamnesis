@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import neo4j from "neo4j-driver";
 import { v7 as uuidv7 } from "../../packages/core/node_modules/uuid/dist/esm/index.js";
 import { Engine } from "../../packages/core/src/engine.ts";
-import type { EmbeddingProvider } from "../../packages/core/src/embedding.ts";
 import { ExtractionProviderError, type ExtractionProvider } from "../../packages/core/src/extraction.ts";
 import type { InstallationContext } from "../../packages/core/src/store.ts";
 import { Generation, extractionBodyDigest } from "../../packages/protocol/src/extraction.ts";
@@ -34,9 +33,6 @@ const extractionProvider: ExtractionProvider = {
       decisions: claims.map((claim, claim_index) => ({ claim_index, disposition: "retain", evidence: claim.evidence })), language: "und", modality: "text" };
   },
 };
-const profile = { model: "derived-embedding-fixture", model_incarnation: "e".repeat(64), dimensions: 2,
-  document_prefix: "", query_prefix: "", max_input_bytes: 8192, norm: "unit_l2" as const, norm_tolerance: 0.001 };
-const embeddingProvider: EmbeddingProvider = { profile, async embed() { return [1, 0]; } };
 
 async function clearDatabase() {
   const driver = neo4j.driver(uri!, neo4j.auth.basic("neo4j", password!));
@@ -44,8 +40,9 @@ async function clearDatabase() {
   finally { await driver.close(); }
 }
 
-async function exercise(embedding: boolean) {
-  const engine = new Engine({ uri: uri!, user: "neo4j", password: password!, ...(embedding ? { embeddingProvider } : {}), extractionProvider });
+test("derived materialization, cutover, recall and policy authorization", async () => {
+  await clearDatabase();
+  const engine = new Engine({ uri: uri!, user: "neo4j", password: password!, extractionProvider });
   await engine.init(); await engine.claimWriterEpoch();
   const episodes: string[] = [];
   for (let i = 0; i < 20; i++) {
@@ -63,27 +60,16 @@ async function exercise(embedding: boolean) {
   }
   for (const partition of ["episodes", "active_extraction"] as const)
     await engine.store.recordExtractionCoverage({ generation_id: generation.id, partition, expected_covered_ingest_seq: 0, covered_ingest_seq: 20 }, context);
-  if (embedding) expect(await engine.drainEmbeddingOutbox(100)).toMatchObject({ drained: 20 });
-  else expect(await engine.drainEmbeddingOutbox(100)).toEqual({ drained: 0, reason: "embeddings_disabled" });
   const selection = await engine.readExtractionSelection(context);
   const active = await engine.cutoverExtractionGeneration({ generation_id: generation.id, expected_generation_id: selection.generation_id, expected_selector_version: selection.selector_version }, context);
   expect(active.state).toBe("active");
   const result = await engine.recallHybrid({ query: "grounded claim 1", limit: 20, budget: { unit: "utf8_bytes", limit: 65536 } }, context);
   expect(result.results.some(item => item.kind === "Fact")).toBe(true);
   expect(result.diagnostics.pipeline).toBe("derived-hybrid-v1");
-  expect(result.diagnostics.ppr_used).toBe(true);
-  if (embedding) expect(result.diagnostics.channels_used).toContain("vector");
-  else expect(result.diagnostics.channels_used).not.toContain("vector");
   await engine.setPolicy({ policy_id: uuidv7(), selector: { episode_id: episodes[1] }, scope: "content" }, context);
   const denied = await engine.recallHybrid({ query: "grounded claim 1", limit: 20, budget: { unit: "utf8_bytes", limit: 65536 } }, context);
   expect(denied.results.some(item => item.kind === "Fact" && item.sources.includes(episodes[1]!))).toBe(false);
   await engine.close();
-}
-
-test("derived materialization, optional embeddings, cutover, recall and policy authorization", async () => {
-  await exercise(false);
-  await clearDatabase();
-  await exercise(true);
 }, 900000);
 
 test("coverage lag is named before activation", async () => {

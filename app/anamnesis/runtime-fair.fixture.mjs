@@ -1,4 +1,4 @@
-// Fixture-only storage probe and bounded embedding turns; socket admission and scheduling stay real.
+// Fixture-only storage probe and bounded background (extraction) turns; socket admission and scheduling stay real.
 import { foreground } from './daemon.ts';
 import { Runtime } from './runtime.ts';
 import { Frames } from './wire.ts';
@@ -21,11 +21,11 @@ proto['init'] = async function () {
   };
   this.engine.init = async () => {};
   this.engine.claimWriterEpoch = async () => 1;
-  this.engine.status = async () => ({ pendingOutbox: 0 });
-  this.capabilities.embeddings = true;
+  // A stand-in scheduler so recovery wakes the extraction lane; its turns below are fixture-driven.
+  this.extraction = { close: async () => {} };
   await init.call(this);
 };
-proto.embeddingTurn = async function () {
+proto.extractionTurn = async function () {
   if (park) {
     park = false;
     const released = new Promise(resolve => { release = resolve; });

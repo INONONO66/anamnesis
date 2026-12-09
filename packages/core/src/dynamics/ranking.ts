@@ -5,7 +5,7 @@ export const attributeOutcome = (items: readonly { sources: readonly string[] }[
     weights.set(source, Math.min(1, (weights.get(source) ?? 0) + 1 / (j + 1) / denom / item.sources.length));
   return weights;
 };
-const weights: Record<string, number> = { vector: 0.25, bm25: 0.25, ppr: 0.30, session: 0.15, identity: 0.05 };
+const weights: Record<string, number> = { bm25: 0.25, session: 0.15, identity: 0.05 };
 export const normalizedRrf = (lists: Record<string, { id: string }[]>, id: string, rrfWeights = weights): number => {
   const present = Object.keys(rrfWeights).filter((name) => (lists[name]?.length ?? 0) > 0);
   const total = present.reduce((sum, name) => sum + (rrfWeights[name] ?? 0), 0);

@@ -30,7 +30,6 @@ let daemon, client;
 async function start(configuration = JSON.stringify(config), rejected = false) {
   const env = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: token,
     ANAMNESIS_NEO4J_URI: uri, ANAMNESIS_NEO4J_PASSWORD: password };
-  delete env.ANAMNESIS_EMBEDDING_CONFIG;
   if (configuration === null) delete env.ANAMNESIS_TOKENIZER_CONFIG; else env.ANAMNESIS_TOKENIZER_CONFIG = configuration;
   const child = spawn(process.execPath, [red ? '/tmp/g003-red-daemon.mjs' : 'dist/anamnesis-daemon.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const done = once(child, 'exit', { signal: AbortSignal.timeout(45000) });

@@ -9,17 +9,17 @@ kind of write.
              Episode · Payload (metadata) · Hit
              links: HAS_PAYLOAD · HIT_OF · Episode→Episode INVALIDATES (revision)
   derived    CREATE-only nodes and links inside an extraction generation (§4)
-             Fact · Entity · derived links · Fact embedding vectors
+             Fact · Entity · derived links
   caches     SET allowed. Can be dropped and rebuilt at any time
              hit/utility cache · Entity witness properties · session topology
-             Episode room/space · REPLIES_TO · ConductingArc · ConductingArcCoverage
+             Episode room/space · REPLIES_TO
   control    append-only Usage and UsageOutcome, policy events,
              Episode lineage properties, identity decisions
 ```
 
-Embedding, extraction and materialization bookkeeping is not in the graph. It
-lives in `embedding-state.json`, `extraction-state.json` and
-`materialization-state.json` under the runtime root (§6).
+Extraction and materialization bookkeeping is not in the graph. It lives in
+`extraction-state.json` and `materialization-state.json` under the runtime
+root (§6).
 
 Payload bytes live on the filesystem in `objects/`. Authority = Neo4j +
 `objects/`, nothing else (§9).
@@ -34,7 +34,6 @@ kind-specific queries go through the kind label.
 (:Element:Episode)    original. A user message or a document revision. Has an event time
 (:Element:Fact)       derived statement. Time = "when the claim took effect"
 (:Element:Entity)     anchor for a person, thing or concept. No event time
-(:Element:Community)  reserved kind label. Nothing writes it (docs/09)
 ```
 
 ### Common properties
@@ -66,17 +65,16 @@ kind-specific queries go through the kind label.
 | `entity_key` | Entity | `sha256(generation, normalized_name, entity_kind)`. Unique; create-new Entity retries are no-ops |
 | `witness_generation`, `witness_policy_revision` | Entity | Indexed generation and policy-revision witness marker, written with an allowed mention (§3.2) |
 | `source_episode_ids` | Fact | Sorted immutable list of 1–16 original Episode IDs used for mass and Hit attribution |
-| `primary_episode_id` | non-synthesis Fact | Episode whose extraction/correction created this Fact; indexed for bounded session recall |
+| `primary_episode_id` | Fact | Episode whose extraction/correction created this Fact; indexed for bounded session recall |
 | `source_count_total`, `sources_truncated` | Fact | Audit fields recording the authority-set size before its deterministic cap |
 | `max_source_ingest_seq` | Fact | Maximum ingest sequence in `source_episode_ids` |
-| `support_fact_ids` | synthesis Fact | Reserved claim field. No synthesis writer exists (docs/09) |
 | `sub_kind` | Fact | `fact / state / event / preference / procedure / decision / summary`. Input to the forgetting prior (docs/04 §1) |
 | `content_language` | Fact | `^[a-z]{2,8}(-[a-z0-9]{1,8})*$`, at most 35 ASCII characters, or `mul` for materially multilingual prose, or `und` for nonlinguistic/insufficient evidence. Required, immutable, meaning-bearing (D48) |
 | `speaker_key`, `subject_keys` | Fact | `sha256(RFC-8785 {origin_source, origin_actor})` or null; 1–16 sorted resolved Entity IDs or null (D49) |
 | `predicate_text`, `scope`, `scope_complete` | Fact | NFC case-preserving source-language relation (1–256 scalars), the closed bounded scope object below, and whether every scope component resolved. Meaning-bearing (D49) |
 | `echo_state`, `echo_of_element_id`, `echo_depth`, `echo_lineage_truncated` | Fact | `direct \| known_echo \| context_derived \| unknown`, the exact delivered result a known echo repeats, depth 0..8, and whether a bound truncated the lineage (§3.3) |
 | `parent_recall_ids`, `corroboration_root_episode_ids` | Fact | Sorted immutable 0..4 parent Usage IDs and 0..16 root Episode IDs copied from the Episode's lineage row. Provenance accounting only; never authority, candidates or a score term |
-| `modality` | every Fact, including synthesis | `asserted / reported / hedged / intended / hypothetical` — the speech act of this content (docs/02 §5.1). Required, meaning-bearing: part of identity, input to the forgetting prior, returned on recall |
+| `modality` | Fact | `asserted / reported / hedged / intended / hypothetical` — the speech act of this content (docs/02 §5.1). Required, meaning-bearing: part of identity, input to the forgetting prior, returned on recall |
 | `confidence` | Fact | Judge's belief in [0,1] that the claim is what the source says. Stored, input to `m₀`, **not** part of identity — model nondeterminism on a scalar must not fork Facts |
 | `span` | primary `DERIVED_FROM` link (Fact → Episode) | `[start, end)` UTF-8 byte offsets into the Episode's content the claim rests on; validated at write, optional when the claim has no single locus (docs/02 §5 W2) |
 
@@ -147,10 +145,7 @@ Episode ID, revision chain, payload, event time or snapshot result.
 | `anamnesis.original-message/1` | Episode | Conversation message |
 | `anamnesis.original-document/1` | Episode | Document or file. One Episode per revision |
 | `anamnesis.claim/1` | Fact | An extracted claim. Invalidation events are claims too — the only special thing about them is an outgoing INVALIDATES edge |
-| `anamnesis.mapping/1` | Fact | Registered ID. No writer |
-| `anamnesis.synthesis/1` | Fact | Registered ID. No writer (docs/09) |
 | `anamnesis.entity/1` | Entity | Anchor |
-| `anamnesis.community/1` | Community | Registered ID. No writer (docs/09) |
 
 `remember` accepts only the two Episode schemas. A stored
 `anamnesis.memory-policy/1` Element from before the policy rewrite is legacy
@@ -308,8 +303,7 @@ Suppression is a hard filter. A denied Episode is not returned, and it can't
 support a visible derived result: a Fact is dropped when any of its
 `DERIVED_FROM` source Episodes is denied. The same check runs in extraction
 before text leaves the database, in recall candidates, companions and
-provenance text, in projection, in embedding recovery and status, and in
-`report_outcome`, which refuses with `policy_denied` when a credited source
+provenance text, in projection and in `report_outcome`, which refuses with `policy_denied` when a credited source
 is now denied. Historical `T` never bypasses current policy.
 
 Entity anchors need an allowed witness. The witness is the indexed
@@ -399,9 +393,7 @@ properties and policy checks at most 16 roots.
 ## 4. Derived layer and generations
 
 The derived layer is one extraction stream (Fact, Entity, MENTIONS,
-RELATES_TO, DERIVED_FROM, Fact→Fact INVALIDATES, CONTRASTS) plus Fact
-embedding vectors. No community stream exists
-([09-roadmap](09-roadmap.md)).
+RELATES_TO, DERIVED_FROM, Fact→Fact INVALIDATES, CONTRASTS).
 
 ### Originals-layer links have no generation
 
@@ -436,12 +428,8 @@ failed or cancelled stage. Coverage moves forward only.
 
 Cutover is one transaction under the Meta writer fence. It requires a
 `catching_up` or already `active` target, caught-up coverage, the ordered
-access indexes ONLINE (`ordered_probe_unavailable` otherwise),
-`Meta.conducting_arc_ready` with COMPLETE ConductingArc coverage
-(`degree_probe_unavailable` otherwise), the Entity witness check of §3.2 and,
-when an embedding provider is configured, a vector for every Fact of the
-target generation. A generation with zero Facts satisfies the vector
-requirement. Cutover then marks the target `active`, points the selector at
+access indexes ONLINE (`ordered_probe_unavailable` otherwise) and the Entity
+witness check of §3.2. Cutover then marks the target `active`, points the selector at
 it and increments `selector_version`.
 
 Rollback reopens a `retired` generation as `catching_up` with a fresh source
@@ -452,43 +440,6 @@ Generation admission, cutover and rollback are Engine and Store operations
 that the scheduler drives. No RPC exposes them and nothing garbage-collects a
 retired generation. The pipeline contract is in
 [extraction-audit](../app/anamnesis/extraction-audit.md) and docs/02 §5.
-
-### The embedding stream
-
-Only Facts are embedded (D54, D56). A vector is an `EmbeddingVector` node,
-also labelled `Embedding_<profileId>`, with `fact_id`, `profile_id`,
-`input_revision`, `input_digest`, `operation_id` and `vector`. `profileId`
-is the SHA-256 of the canonical profile JSON
-(`packages/core/src/embedding.ts`) and is stored as
-`(:EmbeddingProfile {id, body})`. Each profile has its own cosine index,
-`vec_fact_<profileId>` over `(v:Embedding_<profileId>) ON (v.vector)`, so two
-profiles can't overwrite one another. On startup a vector index over that
-label under any other name is dropped and recreated under this name.
-
-The runtime sets the profile's `model_incarnation` to
-`sha256([baseUrl, model, dimensions])`. That is a configuration fingerprint,
-not proof of frozen weights. The provider must echo `model` and
-`model_incarnation` or the call fails with `profile_mismatch`.
-
-The lane scans every generation for Facts with no vector under the configured
-profile. Its attempt and quarantine state is `embedding-state.json`, not the
-graph. An attempt ends `succeeded`, `quarantined` or `deferred`, with reason
-`provider_unavailable`, `provider_unavailable_exhausted`,
-`provider_rejected`, `profile_mismatch`, `invalid_vector`,
-`input_too_large` or `stale_input`. Only `provider_unavailable` defers; the
-ninth transient failure in a row quarantines as
-`provider_unavailable_exhausted`. An input is never truncated, chunked or
-zero-filled to produce a vector.
-
-Recovery is authenticated and explicit:
-`embedding.recover {operation_id, fact_id}`,
-`embedding.requeue {limit ≤ 1000, reasons?}` and
-`embedding.status {operation_id}`. The provider wire format, backoff and
-idempotency rules are in
-[embedding-recall](../app/anamnesis/embedding-recall.md). The dated probe of
-one local model is in
-[research/embedding-runtime](research/embedding-runtime.md). Entity and
-relationship vectors don't exist ([09-roadmap](09-roadmap.md)).
 
 ### Markdown projection (G10, #268)
 
@@ -527,8 +478,8 @@ changes nothing until the next write overwrites it.
 ### Identity layer (D59)
 
 The identity layer answers which speaker accounts are the same person. It is
-not extraction output and adds no Element kind. Its nodes never conduct PPR,
-recall does not read them in this version, and `OF_PERSON` is not a Link role.
+not extraction output and adds no Element kind. Recall does not read its nodes
+in this version, and `OF_PERSON` is not a Link role.
 
 ```text
   Account          {key, source, actor, names, mine, episodes, tool_episodes,
@@ -624,14 +575,7 @@ absorbed by the natural language in `RELATES_TO.content`.
 
 `content` is UTF-8 normalized text of at most 8 KiB, checked at write like
 any derived element's content; a longer link content rejects the write, it's
-never truncated. The cap bounds what `RELATES_TO` embedding and provenance
-assembly must carry per link.
-
-PPR transition strength is a per-role weight, default 1, and the solver
-rejects an arc that carries its own weight (docs/06 §4). The protocol's
-`MemoryLink.weight` field is not read by the solver. D24's promise that links
-never carry a weight was released on 2026-10-23
-([10-decision-log](10-decision-log.md#d24--role-weights-only-each-retained-row-normalizes-itself)).
+never truncated. The cap bounds what provenance assembly must carry per link.
 
 Every INVALIDATES relationship copies `target_id` and the source's
 `effective_time_utc`. Fact invalidation also carries `generation`. These
@@ -642,19 +586,15 @@ outgoing INVALIDATES links.
 Recall reads at most four `CONTRASTS` peers per Fact under a current-policy
 check (docs/05 §6). No conflict adjacency cache and no conflict count exist.
 
-| Role | Direction | Layer | Meaning | Conducts PPR |
-|---|---|---|---|---|
-| `NEXT_EPISODE` | Episode → next Episode | cache | Rebuildable same-session total order. Rewired on backfill | yes |
-| `REPLIES_TO` | replying Episode → answered Episode | cache | Explicit reply address or Slack thread parent; no generation or content in its key | no |
-| `MENTIONS` | Episode\|Fact → Entity | derived | What it is about | yes |
-| `RELATES_TO` | Fact\|Entity ↔ Fact\|Entity | derived | Free natural-language relation | yes |
-| `HAS_MEMBER` | Community → Entity\|Fact | derived | In the lattice. Nothing writes it (docs/09) | yes |
-| `DERIVED_FROM` | Fact → Episode\|Fact | derived | Provenance chain. Provenance is snapshot-exempt, **never policy-exempt** (docs/03 §3) | yes |
-| `INVALIDATES` | Fact → Fact / Episode → Episode | derived / originals | The target is not valid from this event's time onward | no |
-| `CONTRASTS` | Fact ↔ Fact | derived | An unresolved contradiction, preserved | no |
-
-PPR uses the five conducting roles **bidirectionally**. The stored direction is
-for the semantic model.
+| Role | Direction | Layer | Meaning |
+|---|---|---|---|
+| `NEXT_EPISODE` | Episode → next Episode | cache | Rebuildable same-session total order. Rewired on backfill |
+| `REPLIES_TO` | replying Episode → answered Episode | cache | Explicit reply address or Slack thread parent; no generation or content in its key |
+| `MENTIONS` | Episode\|Fact → Entity | derived | What it is about |
+| `RELATES_TO` | Fact\|Entity ↔ Fact\|Entity | derived | Free natural-language relation |
+| `DERIVED_FROM` | Fact → Episode\|Fact | derived | Provenance chain. Provenance is snapshot-exempt, **never policy-exempt** (docs/03 §3) |
+| `INVALIDATES` | Fact → Fact / Episode → Episode | derived / originals | The target is not valid from this event's time onward |
+| `CONTRASTS` | Fact ↔ Fact | derived | An unresolved contradiction, preserved |
 
 ### Episode room, space and replies (D58)
 
@@ -679,7 +619,7 @@ and duplicate resolved endpoints collapse to one link.
 its ID is UUIDv5 of that key in the URL namespace. It carries fixed descriptive
 content and no generation. Rebuild only deletes stale `REPLIES_TO` links from
 its page. Neither labels nor replies change Episode properties JSON, digests,
-identity, lineage, NEXT_EPISODE, conducting rows, serving revisions or recall.
+identity, lineage, NEXT_EPISODE, serving revisions or recall.
 
 Operator surface (local or the existing authenticated TCP transport):
 
@@ -722,77 +662,8 @@ Listing uses the `Episode.space` index; aggregation reads the labelled rows.
 The ordinary Neo4j dump retains the assignment table, properties and reply
 relationships, with no new filesystem member or digest format. Integrity
 decodes originals independently of these cache fields. The authority snapshot's
-`physical_links` remains the conducting-only inventory; dump checksums cover
-these additional stored bytes. After a cache loss, rebuild labels then replies.
-
-### ConductingArc — bounded physical access cache
-
-The mandatory rebuildable cache is a node, not another semantic relationship:
-
-```text
-  (:ConductingArc {source_id, link_id, peer_id, role,
-                   generation?, source_extraction_generation?})
-  (:ConductingArcCoverage {stream, generation, state})
-      stream = cache | extraction; cache generation = 0
-      state = COMPLETE | UNAVAILABLE
-```
-
-For each retained physical NEXT_EPISODE, MENTIONS, RELATES_TO, HAS_MEMBER or
-DERIVED_FROM relationship, create exactly one row per distinct endpoint:
-source_id is that endpoint and peer_id is the other. Parallel relationships
-have distinct link_id values and remain distinct rows, even for the same peer.
-All link IDs are daemon-issued immutable UUIDs, distinct across roles; the
-unique (source_id, link_id) key also rejects cross-role identity collisions.
-The current protocol rejects self-links at write time. Defensive reconstruction
-of an accepted legacy self-loop emits only one endpoint row, never two, and
-verify reports the self-link contract violation; fixtures must not imply that
-ordinary writes accept self-links. Nonconducting roles get no rows.
-
-Copy role and generation from the relationship; generation is absent for
-NEXT_EPISODE. Rows include hidden, inactive and retired
-relationships until physical deletion, regardless of time or current policy.
-They contain no semantic content and are neither authority, Element,
-candidate, conductor, embedding input nor ordinary output. Physical links and
-their endpoints remain authoritative; cache rows merely locate them.
-
-DegreeProbe seeks source_id in the composite range index
-(source_id, link_id), iterates link_id ASC and takes the first 256 rows
-**before** any role, time, generation, visibility or policy filter, counting
-only that captured list. This is a single ordered node-index access path
-across all five roles, not a native adjacency expansion or degree COUNT.
-Non-hubs resolve only the captured <256 rows through the appropriate role's
-unique relationship id index. Verify physical existence, both endpoint IDs,
-role and copied generation fields before use; stale rows are discarded with
-no refill and counted in captured diagnostics. They still occupy the raw
-probe slots.
-
-Every physical link CREATE/DELETE, NEXT_EPISODE topology rewire and generation
-GC creates/deletes its endpoint rows in the **same transaction**, including
-hidden-generation writes.
-Generation opening publishes COMPLETE empty coverage atomically before its
-first link append; subsequent appends preserve complete coverage atomically.
-Generation cutover requires complete coverage, and GC removes a partition's
-coverage record only after its last physical link and cache row are gone.
-
-Maintenance/restore reconstructs ConductingArc solely from the retained
-physical graph, not policy-filtered serving exports.
-Mark affected partitions UNAVAILABLE under the write-queue barrier before
-clearing/rebuilding; a resumable paged rebuild may run offline from recall,
-then catch up under that barrier and verify complete endpoint coverage before
-atomically publishing COMPLETE. No partial generation is advertised complete.
-Recall requires COMPLETE coverage for **all retained partitions**, including
-hidden generations (they affect physical saturation), plus ONLINE indexes.
-Maintain Meta.conducting_arc_ready as the aggregate completeness gate in the
-same publication/lifecycle transactions. Recall reads this single pinned
-Meta field, never enumerates an unbounded generation registry. Missing/false
-means unavailable; startup/rebuild verifies all partitions before setting it
-true, and any detected coverage loss clears it before another PPR attempt.
-An empty source under complete coverage is degree zero; missing coverage or
-unavailable rows/indexes instead drops the whole PPR channel with
-degree_probe_unavailable. No native adjacency fallback is allowed. A cache
-repair alone does not bump structure_revision; capture coverage state and
-ordered rows for replay. A detected missing row invalidates coverage until
-repaired, never certifies a smaller physical degree.
+`physical_links` covers NEXT_EPISODE, MENTIONS, RELATES_TO and DERIVED_FROM
+only; dump checksums cover these additional stored bytes. After a cache loss, rebuild labels then replies.
 
 ### Lattice — allowed (from, role, to)
 
@@ -801,7 +672,6 @@ repaired, never certifies a smaller physical degree.
   Episode        --REPLIES_TO----> Episode
   Episode|Fact   --MENTIONS------> Entity
   Fact|Entity    --RELATES_TO----> Fact|Entity
-  Community      --HAS_MEMBER----> Entity|Fact
   Fact           --DERIVED_FROM--> Episode|Fact
   Fact           --INVALIDATES---> Fact
   Episode        --INVALIDATES---> Episode           (revision, written by remember only)
@@ -833,7 +703,6 @@ copy.
 ├── incarnation.json          data incarnation of this root
 ├── config.jsonc              backed up with the authority
 ├── neo4j.auth                Neo4j credentials, mode 0600
-├── embedding-state.json      embedding attempt and quarantine ledger (D54)
 ├── extraction-state.json     extraction journal: tasks, leases, attempts, decisions (D55)
 ├── materialization-state.json  materialization custody and replay intent (D53)
 ├── objects/                  Payload bytes (§2). Part of the authority
@@ -846,11 +715,9 @@ The sibling paths `<runtime root>-operation.lock` and
 activation journal, so they stay discoverable while the root is renamed (§9).
 Install paths, units and environment are in [deploy](deploy.md).
 
-The three state files hold pipeline bookkeeping, never memory. Each is a
+The two state files hold pipeline bookkeeping, never memory. Each is a
 single JSON document rewritten atomically (temporary name plus rename) on
-every change and schema-validated on load. `embedding-state.json` keeps an
-entry only while a Fact has a failed or deferred attempt and no vector.
-`extraction-state.json` keeps one entry per pipeline and prunes it once
+every change and schema-validated on load. `extraction-state.json` keeps one entry per pipeline and prunes it once
 coverage has sealed the source and materialization is terminal, so the file
 is bounded by in-flight work (docs/02 §5, D55).
 `materialization-state.json` keeps operation custody and replay intent until
@@ -870,11 +737,8 @@ unique    Element.id · Episode.revision_key · Episode.ingest_seq · Payload.ha
           Usage.usage_id · UsageOutcome.usage_id · UsageOutcome.idempotency_key
           Hit.id · Hit.idem_key · HitCache.episode_id
           PolicyAuthority.key · PolicyEvent.revision · PolicyEvent.key
-          EmbeddingVector.key · EmbeddingProfile.id
-          <role>.idem_key for all eight roles
-          <role>.id for the five conducting roles
-          ConductingArc(source_id, link_id) · ConductingArcCoverage(stream, generation)
-          Generation(stream, generation)                         conducting partition registry
+          <role>.idem_key for all seven roles
+          <role>.id for NEXT_EPISODE, MENTIONS, RELATES_TO and DERIVED_FROM
           RoomAssignment(source, room)
           Account.key · AccountSession(account_key, session_key)
           DirectoryEntry(source, actor) · IdentityDecision.id · IdentityState.key
@@ -886,17 +750,17 @@ range     Episode.origin_key · Episode(origin_key, ingest_seq)   episode_origin
           Fact(generation, id) · Entity(generation, entity_key)
           Entity(witness_generation, witness_policy_revision)
           Hit(episode_id, t, id)
-          EmbeddingVector(fact_id, profile_id)
-          ConductingArc.link_id
           INVALIDATES(target_id, effective_time_utc, id) · INVALIDATES.id
           AccountSession.account_key · Person(generation, id)
 fulltext  element_content over Element.content, cjk analyzer
-vector    vec_fact_<profileId> over (:Embedding_<profileId>).vector, one per profile (§4)
 ```
 
 Startup also drops the constraints and indexes of removed mechanisms
 (`hub_arc_link`, the six `adjudication_*` constraints, the four recall
-receipt constraints and `receipt_expiry`). It refuses to become ready on a
+receipt constraints, `receipt_expiry`, and the D63 ConductingArc, embedding
+and `HAS_MEMBER` constraints and indexes plus every vector index on an
+`Embedding_*` label). It deletes leftover ConductingArc, ConductingArcCoverage,
+EmbeddingVector and EmbeddingProfile nodes in batches. It refuses to become ready on a
 store recorded before schema version 2 that still holds receipt-era rows or
 an incompatible Hit: those rows are never converted or dropped (D62).
 
@@ -907,13 +771,6 @@ coverage is the cursor the scheduler resumes from.
 
 The two UsageOutcome constraints enforce one verdict per Usage and one meaning
 per idempotency key. The unique Hit key prevents duplicate source credit.
-
-The ConductingArc uniqueness constraint's backing RANGE index is the ordered
-access path. For `source_id` equality it supplies `link_id ASC` directly,
-with LIMIT 256 before any filter or sort. Per-role id uniqueness supplies the
-relationship indexes used by bounded link resolution. EXPLAIN/PROFILE fixtures
-prove these access paths (docs/07). DegreeProbe counts only the captured rows:
-fewer than 256 is exact under complete coverage, and 256 means saturated.
 
 ## 8. Immutability discipline
 
@@ -931,19 +788,16 @@ SET allowed
   Episode.{room, space}                        recomputable labels (§5, D58)
   Entity.{witness_generation,
           witness_policy_revision}             witness marker, set with an allowed mention
-  ConductingArcCoverage.state                  rebuild and publication barrier
   ExtractionGeneration.{state, covered_ingest_seq, body}
   ExtractionCoverage.{covered_ingest_seq, body}
   IdentityState, Account, AccountSession       identity lane caches (§4)
   Meta.{structure_revision, policy_revision, ingest_seq, schema_version,
-        writer_epoch, conducting_arc_ready}    revisions, clock, fencing and cache gate
+        writer_epoch}                          revisions, clock and fencing
   Meta(extraction_selector).{generation_id, selector_version}
 CREATE/DELETE allowed in caches
   session NEXT_EPISODE                         local rewire or topology rebuild
   REPLIES_TO                                   reply cache rebuild
-  ConductingArc, ConductingArcCoverage         maintained with every physical link write
   Person, OF_PERSON                            one identity generation at a time
-  EmbeddingVector index                        a wrongly named profile index is dropped and recreated
 retained, append-only
   Usage, UsageOutcome, Hit, PolicyEvent, IdentityDecision, Episode lineage properties
 never SET on any Episode
@@ -961,12 +815,6 @@ restore covers Element IDs, physical links, invalidation outcomes and Episode
 digests (§9). `hit-cache.verify` and `hit-cache.rebuild` compare and replay
 the Hit ledger against HitCache. `anamnesis-ops verify` is a runtime
 admission health check, not a full database audit.
-
-ConductingArc verification is a maintenance scan of the retained graph, not
-a recall-time full-degree scan. Missing/extra/stale rows or false completeness
-mark the affected coverage UNAVAILABLE and are reported; rebuild before PPR
-serves again. Rebuild and verify must include parallel links, both endpoints,
-hidden generations, topology rewires and retired-generation GC (§5).
 
 ## 9. Durability, backup, restore
 
@@ -1016,13 +864,13 @@ overwrite/force mode—so a prior complete or partial archive is never reused.
          in-flight publications and writes
     CUTOFF
       3. under the write queue, pause every Neo4j writer (remember, recall Usage
-         creation, report_outcome, extraction, embedding, identity and policy)
+         creation, report_outcome, extraction, identity and policy)
       4. record structure_revision, ingest_seq, schema/Neo4j versions and the
          policy_revision and exact live container
          image digest plus committed Payload hash manifest; record the highest
          stored `episode_digest_version` in use so a restore verifies each
-         Episode under its own version and rewrites none; record the active
-         embedding profile and the selected extraction generation's
+         Episode under its own version and rewrites none; record the selected
+         extraction generation's
          configuration, so a restore can prove it came back on the same
          contract;
          fsync backup.state=CUTOFF, then release the object lease. Upload may
@@ -1144,5 +992,4 @@ runtime access state, not backed up; first start of the activated root creates
 a fresh 0600 token.
 
 Caches are not part of what must be restored. `hit-cache.rebuild` replays
-the Hit ledger, and ConductingArc is reconstructed from the restored physical
-links and published complete before PPR is available (§5).
+the Hit ledger.

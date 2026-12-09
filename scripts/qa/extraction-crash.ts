@@ -121,7 +121,7 @@ export async function runG3ExtractionCrash(uri: string, password: string, eviden
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EMBEDDING_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
     Object.assign(env, { ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: "g3-installation-token",
       ANAMNESIS_NEO4J_URI: uri, ANAMNESIS_NEO4J_USER: "neo4j", ANAMNESIS_NEO4J_PASSWORD: password,
       ANAMNESIS_LLM_BASE_URL: `http://127.0.0.1:${address.port}`, ANAMNESIS_LLM_API_KEY_FILE: key,

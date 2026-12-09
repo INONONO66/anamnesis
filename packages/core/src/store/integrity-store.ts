@@ -2,13 +2,12 @@ import { MemoryElement } from "@anamnesis/protocol";
 import { EpisodeLineageError } from "@anamnesis/protocol";
 import { historicalEligibility, type EligibilityReason } from "../legacy-format.ts";
 import { z } from "zod";
-import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./conducting.ts";
+import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./topology.ts";
 import { sha256, CANONICAL_DIGEST, StorageContractError, elementDigest, tupleHash } from "./digest.ts";
 import { type ElementProperties, type ElementNode, nodeProps, StoredHash, decodeHistoricalElement, toElement } from "./records.ts";
 import type { StoreCore } from "./core.ts";
 import type { ReceiptStore } from "./receipt-store.ts";
 import type { ElementStore } from "./element-store.ts";
-import { embeddingProfileId } from "../embedding.ts";
 
 export interface IntegrityIssue {
   elementId: string;
@@ -127,46 +126,13 @@ export class IntegrityStore {
     issues.push(...topologyIssues(topologyExpectations(await this.core.run<TopologyRow>(TOPOLOGY_QUERY))));
     return issues;
   }
-  async counts(): Promise<{
-    elements: number;
-    links: number;
-    pending: number;
-  }> {
-    const profile = this.core.embeddingProvider ? embeddingProfileId(this.core.embeddingProvider.profile) : null;
-    const quarantined = (await this.core.embeddingLedger.list())
-      .filter(([, entry]) => entry.state === "quarantined" && (profile === null || entry.profile_id === profile))
-      .map(([id]) => id);
-    // `$profile IS NULL OR v.profile_id=$profile` inside the EXISTS defeats the
-    // (fact_id, profile_id) index: the planner falls back to a label scan of
-    // every EmbeddingVector per Fact (the former Episode scan: 133k x 126k, killed after
-    // 6 minutes; the ops client gives up at 30 s). The
-    // profile branch seeks the composite index; without a provider the embedded
-    // ids are collected once and anti-joined in memory.
-    const pending = profile === null
-      ? `CALL () { MATCH (v:EmbeddingVector) RETURN collect(DISTINCT v.fact_id) AS embedded }
-         MATCH (f:Element:Fact)
-         WHERE NOT f.id IN $quarantined AND NOT f.id IN embedded
-         RETURN count(f) AS pending`
-      : `MATCH (f:Element:Fact)
-         WHERE NOT f.id IN $quarantined
-           AND NOT EXISTS { MATCH (:EmbeddingVector {fact_id:f.id, profile_id:$profile}) }
-         RETURN count(f) AS pending`;
-    const rows = await this.core.run<{
-      elements: number;
-      links: number;
-      pending: number;
-    }>(
+  async counts(): Promise<{ elements: number; links: number }> {
+    const rows = await this.core.run<{ elements: number; links: number }>(
       `CALL () { MATCH (e:Element) RETURN count(e) AS elements }
        CALL () { MATCH (:Element)-[l]->(:Element) RETURN count(l) AS links }
-       CALL () { ${pending} }
-       RETURN elements, links, pending`,
-      { profile, quarantined },
+       RETURN elements, links`,
     );
     const r = rows[0]!;
-    return {
-      elements: r.elements,
-      links: r.links,
-      pending: r.pending,
-    };
+    return { elements: r.elements, links: r.links };
   }
 }

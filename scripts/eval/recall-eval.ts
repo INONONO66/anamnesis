@@ -79,7 +79,6 @@ const originProperties = z.object({ room: z.string(), thread: z.string().optiona
 type QueryResult = Readonly<{
   id: string; category: z.infer<typeof categories>; latencyMs: number; empty: boolean; scoped: boolean;
   channels: RpcRecallResult["diagnostics"]["channels_used"];
-  vectorReason: RpcRecallResult["diagnostics"]["vector_reason"];
   results: readonly Readonly<{ key: Key | null; kind: "Episode" | "Fact"; channels: RpcRecallResult["results"][number]["channels"] }>[];
   strict: ReturnType<typeof scoreRanks>; lenient: ReturnType<typeof scoreRanks>;
 }>;
@@ -143,7 +142,7 @@ async function main(): Promise<void> {
         const ranked = ids.map(id => id === undefined ? null : episodes.get(id) ?? null);
         diagnostics.push({
           id: q.id, category: q.category, latencyMs, empty: ranked.length === 0,
-          scoped: q.session !== undefined, channels: response.diagnostics.channels_used, vectorReason: response.diagnostics.vector_reason,
+          scoped: q.session !== undefined, channels: response.diagnostics.channels_used,
           results: response.results.map((item, i) => ({ key: ranked[i]?.key ?? null, kind: item.kind, channels: item.channels })),
           strict: scoreRanks(gold, ranked, 0), lenient: scoreRanks(gold, ranked, 2),
         });

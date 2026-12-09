@@ -3,7 +3,7 @@
 This directory holds the anamnesis daemon and its operator CLI
 (`anamnesis-ops`). The daemon serves the remember, recall, policy and
 `report_outcome` RPCs; every recall records one usage that `report_outcome`
-can credit once (D62). Extraction and embedding capabilities reflect configured providers.
+can credit once (D62). The extraction capability reflects the configured provider.
 Production runs it under the systemd units in `deploy/vm/`, which start
 `ops foreground` ([deploy](../../docs/deploy.md)). `ops up` starts the local
 `managed` supervisor instead. Don't supervise one root both ways.
@@ -43,15 +43,9 @@ Task identity is a stable SHA-256 of dialect/endpoint/model/prompt configuration
 not an attestation of upstream weights. The reported model identity is tracked
 separately; a change within a provider instance fails with `provider_mismatch`.
 
-Embeddings are optional and disabled without configuration. Set
-`ANAMNESIS_EMBEDDING_BASE_URL` to enable the OpenAI embedding adapter, optionally
-with `ANAMNESIS_EMBEDDING_MODEL`, `ANAMNESIS_EMBEDDING_DIMENSIONS`, and
-`ANAMNESIS_EMBEDDING_API_KEY`. Defaults are `Qwen3-Embedding-0.6B` and 1024
-dimensions. Its profile identity hashes endpoint/model/dimensions, not server
-weights; change configuration when changing weights. Token-hub has no embedding
-route, so leave this endpoint unset there. Legacy `ANAMNESIS_EMBEDDING_CONFIG`
-and `ANAMNESIS_EXTRACTION_CONFIG` remain supported; explicit base URLs take
-precedence. Both `hello` and `status` report the selected provider capabilities.
+There are no embeddings (D63). Legacy `ANAMNESIS_EXTRACTION_CONFIG` remains
+supported; an explicit `ANAMNESIS_LLM_BASE_URL` takes precedence. Both `hello`
+and `status` report the selected provider capability.
 
 ## Run
 
@@ -115,7 +109,7 @@ The client has no Bolt connection or Bun runtime dependency.
   An exact retry of a committed revision returns `created: false`, while a
   different body under the same key returns `revision_conflict`.
 - Startup, authenticated `status`, and `remember` probe the DB. A bounded
-  background probe resumes the identity, embedding, and extraction workers
+  background probe resumes the identity and extraction workers
   after storage recovery.
 - Startup ignores an absent or empty legacy `spool/` and refuses a nonempty
   one, naming its path and preserving it. The daemon has no spool, no delivery
@@ -140,9 +134,9 @@ with `daemon_live`; stop it with `down` before invoking an offline lifecycle.
 
 `up` requires an extraction provider (`ANAMNESIS_LLM_BASE_URL` plus its private
 key file) and exits 2 with `{"error":"extraction_provider_required"}` when
-absent. Embeddings remain optional; `embed` reports a disabled no-op when no
-embedding endpoint is configured. `extract`, `embed`, and `recall <query>` are
-explicit foreground operations and print one JSON result.
+absent. `extract` and `recall <query>` are explicit foreground operations and
+print one JSON result. Exact recall budgets and the operator tokenizer are in
+[recall-budget](recall-budget.md).
 
 ## Loading a cleaned corpus
 
@@ -182,7 +176,7 @@ bun scripts/qa/runtime-scenarios.ts --case e2e-real --evidence-root .omo/evidenc
 This local QA script requires Docker and SSH access to `inonono`. It fetches the
 Haiku token-hub credential into a private temporary file, opens its own tunnel,
 and uses only a newly owner-labelled Neo4j container and temporary runtime root.
-Embeddings stay off unless `ANAMNESIS_QA_EMBEDDINGS=1`. It copies a Claude
+It copies a Claude
 project's transcripts read-only and deterministically converts their text turns
 into 200 Episodes with direct lineage. `ANAMNESIS_E2E_FALLBACK_PROJECT` can
 select the Claude project directory. Source rules/counts, provider errors, recall,

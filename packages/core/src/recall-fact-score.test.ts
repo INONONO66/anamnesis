@@ -7,7 +7,6 @@ import neo4j from "neo4j-driver";
 import { v7 as uuidv7 } from "uuid";
 import { canonicalExtractionBody, extractionBodyDigest, type Generation, type RpcRecallResult } from "@anamnesis/protocol";
 import { Engine } from "./engine.ts";
-import { EmbeddingProfile, type EmbeddingProvider } from "./embedding.ts";
 import type { ExtractionProviderInput } from "./extraction.ts";
 
 const uri = process.env.ANAMNESIS_TEST_NEO4J_URI, password = process.env.ANAMNESIS_TEST_NEO4J_PASSWORD;
@@ -16,11 +15,6 @@ const context = { principal: "installation", client_binding: uuidv7() } as const
 const DAY = 86400000, now = Date.UTC(2030, 0, 1);
 let clock = now;
 const root = await mkdtemp(join(tmpdir(), "anamnesis-recall-fact-score-"));
-const provider: EmbeddingProvider = {
-  profile: EmbeddingProfile.parse({ model: "recall-fact-score-fixture", model_incarnation: "f".repeat(64), dimensions: 2,
-    document_prefix: "", query_prefix: "", max_input_bytes: 8192, norm: "unit_l2", norm_tolerance: 0.001 }),
-  async embed(text) { return text.includes("kestrel") ? [0, 1] : [1, 0]; },
-};
 const extractionProvider = {
   model: "recall-fact-score-claim-fixture", modelIncarnation: extractionBodyDigest("recall-fact-score-claim-fixture"),
   async extract(input: ExtractionProviderInput) {
@@ -37,13 +31,11 @@ const extractionProvider = {
   },
 };
 
-const engine = new Engine({ uri, password, objectsRoot: root, embeddingProvider: provider, extractionProvider,
-  clock: () => clock });
+const engine = new Engine({ uri, password, objectsRoot: root, extractionProvider, clock: () => clock });
 const admin = neo4j.driver(uri, neo4j.auth.basic("neo4j", password), { disableLosslessIntegers: true });
 const generation: Generation = { id: uuidv7(), stream: "extraction", incarnation: extractionProvider.modelIncarnation,
   state: "catching_up", covered_ingest_seq: 0, created_at: now, updated_at: now };
-const contents = { vectorHit: "The zephyr note alpha.", unembedded: "The zephyr note beta.",
-  idle: "The kestrel note gamma.", adopted: "The kestrel note delta." } as const;
+const contents = { idle: "The kestrel note gamma.", adopted: "The kestrel note delta." } as const;
 type Key = keyof typeof contents;
 const sources = {} as Record<Key, string>, facts = {} as Record<Key, string>;
 
@@ -60,14 +52,12 @@ async function admitFact(sourceId: string) {
 beforeAll(async () => {
   await engine.init(); await engine.claimWriterEpoch();
   await engine.store.createExtractionGeneration(generation, context);
-  for (const key of ["vectorHit", "idle", "adopted", "unembedded"] as const) {
+  for (const key of ["idle", "adopted"] as const) {
     const episode = await engine.remember({ content: contents[key], time: { value: key === "adopted" ? "2026-08-31T00:00:00Z" : "2026-09-01T00:00:00Z", precision: "second" },
       origin: { source: root, session: "fact-score", actor: "user", record: key } },
     { metadata: { origin_role: "user", lineage_mode: "direct", parent_recall_ids: [] }, context });
     sources[key] = episode.id;
     facts[key] = await admitFact(episode.id);
-    // The unembedded Fact is admitted after the only drain, so it never enters the vector channel.
-    if (key === "adopted") expect(await engine.drainEmbeddingOutbox()).toEqual({ drained: 3, quarantined: 0, deferred: 0, deferral_reason: null });
   }
   // Serving selection is fixture state; this test does not bypass or exercise the activation coverage gate.
   await admin.executeQuery(`MATCH (g:ExtractionGeneration {id:$id}),(s:Meta {key:'extraction_selector'})
@@ -85,19 +75,6 @@ async function scored(result: RpcRecallResult, keys: Key[]) {
   });
   return { items, dump };
 }
-
-test("a vector rank-1 Fact outranks an equal-confidence Fact absent from that channel", async () => {
-  const result = await engine.recallHybrid({ query: "zephyr", window: 0 }, context);
-
-  const { items: [vectorHit, unembedded], dump } = await scored(result, ["vectorHit", "unembedded"]);
-  assert(vectorHit && unembedded);
-  expect(vectorHit.channels).toEqual(["bm25", "vector", "ppr"]);
-  expect(unembedded.channels).toEqual(["bm25", "ppr"]);
-  assert.equal(vectorHit.mass, unembedded.mass, dump);
-  assert.ok(vectorHit.relevance > unembedded.relevance, dump);
-  assert.ok(vectorHit.score > unembedded.score, dump);
-  assert.ok(result.results.indexOf(vectorHit) < result.results.indexOf(unembedded), dump);
-}, 120000);
 
 test("a positive outcome on a source Episode increases its Fact's mass and score above its peer", async () => {
   clock = now + 365 * DAY;

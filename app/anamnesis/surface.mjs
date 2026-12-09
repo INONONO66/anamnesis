@@ -99,7 +99,7 @@ try {
   const restarted=await c.request('status',{});assert.equal(restarted.data_incarnation,status.data_incarnation);assert.notEqual(restarted.fs_epoch,status.fs_epoch);
   await startDatabase();
   const committed=await c.request('remember',retry);assert.equal(committed.created,true);assert.equal(committed.ingest_seq,3);
-  assert.equal((await c.request('status',{})).outbox_pending,0);
+  assert.equal((await c.request('status',{})).storage,'available');
   checkpoint('DB restarted: client retry commits once',{degraded,committed});
   await stopDaemon();
   await startDaemon();c=await client();assert.deepEqual(await c.request('remember',firstInput),{...first,created:false});

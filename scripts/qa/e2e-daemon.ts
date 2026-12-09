@@ -1,6 +1,6 @@
-// Daemon-only live E2E (G7 deliverable 5): the foreground daemon must produce Facts, vectors and relation links BY ITSELF.
-// Setup mirrors scripts/qa/e2e-real.ts (owned Neo4j container, ssh tunnel to token-hub haiku + Qwen3 embeddings, ops ingest);
-// the manual Engine-driven extraction/coverage/embedding/cutover stages are replaced by ONE "workers" stage that only
+// Daemon-only live E2E (G7 deliverable 5): the foreground daemon must produce Facts and relation links BY ITSELF.
+// Setup mirrors scripts/qa/e2e-real.ts (owned Neo4j container, ssh tunnel to token-hub haiku, ops ingest);
+// the manual Engine-driven extraction/coverage/cutover stages are replaced by ONE "workers" stage that only
 // observes the daemon: it awaits the daemon's own `workers_idle` stdout transitions and reads `status` on each of them.
 // No Engine is constructed here. Every wait is an event with a bounded deadline; nothing polls on a timer.
 //   bun run qa:e2e-daemon        (evidence: .omo/evidence/auto-pipeline/g7/e2e/, override with ANAMNESIS_QA_EVIDENCE_DIR)
@@ -126,30 +126,28 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     await appendFile(transcript, line + "\n"); console.log(line);
   };
   const started = Date.now(), durations: Record<string, number> = {};
-  // Embeddings are forced on: activation needs one vector per Episode and recall must use the vector channel.
   // The daemon has no inter-call pacing knob: its extraction lane is bounded by the scheduler's 4 pipelines in flight.
   const schedulerMaxInFlight = 4;
   const deviations = [
-    "Extraction, coverage, embedding drain and cutover are the daemon's own worker lanes; this script constructs no Engine and drives no pipeline.",
+    "Extraction, coverage and cutover are the daemon's own worker lanes; this script constructs no Engine and drives no pipeline.",
     "verify/status RPC has no Episode/Fact/generation counters; committed ingest receipts and read-only owned-DB snapshots supplement verify health.",
     "ingest-codex-raw Episodes are pre-lineage (digest version 1) and refuse semantic Facts (echo_lineage_unavailable) by D49 contract; only lineage-admitted transcript Episodes can yield Facts.",
   ];
-  const summary: Record<string, unknown> = { status: "running", stage: "setup", episodes: 0, facts_active: 0, vectors: 0, relation_links: null,
-    scheduler_max_in_flight: schedulerMaxInFlight, workers_deadline_ms: WORKERS_DEADLINE_MS,
-    embedding_channel: "qwen3-embedding-0.6b via llama-server", recall: [], storage_retry: null, model: "claude-haiku-4-5", workers: null, durations, deviations };
+  const summary: Record<string, unknown> = { status: "running", stage: "setup", episodes: 0, facts_active: 0, relation_links: null,
+    scheduler_max_in_flight: schedulerMaxInFlight, workers_deadline_ms: WORKERS_DEADLINE_MS, recall: [], storage_retry: null, model: "claude-haiku-4-5", workers: null, durations, deviations };
   // Bind-mounted roots must live under $HOME (colima/virtiofs shares only the home directory).
   const qaParent = join(process.env["HOME"] ?? "/tmp", ".cache", "anamnesis-qa"); await mkdir(qaParent, { recursive: true, mode: 0o700 });
   const parent = await mkdtemp(join(qaParent, "ana-g7-")), root = join(parent, "runtime"), secretRoot = await mkdtemp(join(qaParent, "ana-g7-key-"));
   const key = join(secretRoot, "provider.json"), owner = `g7-${randomUUID()}`, name = `anamnesis-qa-${owner}`;
   const password = `qa-${randomUUID()}`;
-  // The daemon enables its extraction lane from ANAMNESIS_LLM_* (runtime.ts runs loadProviderConfig when ANAMNESIS_LLM_BASE_URL or
-  // ANAMNESIS_EMBEDDING_BASE_URL is set); prompt files come from ANAMNESIS_EXTRACTION_PROMPT_FILE / ANAMNESIS_RELATION_PROMPT_FILE
+  // The daemon enables its extraction lane from ANAMNESIS_LLM_* (runtime.ts runs loadProviderConfig when ANAMNESIS_LLM_BASE_URL is
+  // set); prompt files come from ANAMNESIS_EXTRACTION_PROMPT_FILE / ANAMNESIS_RELATION_PROMPT_FILE
   // (repo defaults unless the operator overrides them, so they are deliberately NOT stripped below).
   const env: NodeJS.ProcessEnv = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_NEO4J_PASSWORD: password,
     ANAMNESIS_NEO4J_USER: "neo4j", ANAMNESIS_NEO4J_DATABASE: "neo4j", ANAMNESIS_LLM_MODEL: "claude-haiku-4-5",
-    ANAMNESIS_LLM_DIALECT: "anthropic_messages", ANAMNESIS_LLM_API_KEY_FILE: key, ANAMNESIS_QA_EMBEDDINGS: "1" };
-  // Fixture providers (ANAMNESIS_EXTRACTION_CONFIG / ANAMNESIS_EMBEDDING_CONFIG) and foreign runtime identity are dropped.
-  for (const field of Object.keys(env)) if (/^ANAMNESIS_(EMBEDDING_|EXTRACTION_CONFIG|RUNTIME_SOCKET|RUNTIME_TOKEN|NEO4J_CONTAINER|QA_OWNER|OBJECTS_ROOT)/.test(field)) delete env[field];
+    ANAMNESIS_LLM_DIALECT: "anthropic_messages", ANAMNESIS_LLM_API_KEY_FILE: key };
+  // The fixture provider (ANAMNESIS_EXTRACTION_CONFIG) and foreign runtime identity are dropped.
+  for (const field of Object.keys(env)) if (/^ANAMNESIS_(EXTRACTION_CONFIG|RUNTIME_SOCKET|RUNTIME_TOKEN|NEO4J_CONTAINER|QA_OWNER|OBJECTS_ROOT)/.test(field)) delete env[field];
   let tunnel: ChildProcess | undefined, daemon: ChildProcess | undefined, daemonDone: Promise<void> | undefined, lines: LineStream | undefined;
   let stderrBytes = 0;
   let driver: Driver | undefined, client: RpcClient | undefined, containerCreated = false;
@@ -188,30 +186,28 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
       RETURN episodes,facts_active,s.generation_id AS generation_id,s.selector_version AS selector_version,g.body AS generation`);
     return result.records[0]!.toObject();
   };
-  const countQuery = async (cypher: string, parameters: Record<string, unknown> = {}) => Number((await driver!.executeQuery(cypher, parameters)).records[0]!.get("count"));
   let count = 0;
   /** Idle criterion: after the daemon's own transition line, a status whose extraction lane is active (cut over) with
-   * covered==live at or beyond every remembered Episode, nothing in flight, and an empty embedding outbox. */
+   * covered==live at or beyond every remembered Episode, and nothing in flight. */
   const settled = (status: RpcStatusResult) => {
     const extraction = status.workers.extraction;
     return extraction.state === "active" && extraction.in_flight === 0 && extraction.covered_ingest_seq === extraction.live_ingest_seq
-      && extraction.live_ingest_seq >= count && status.workers.embedding.pending === 0;
+      && extraction.live_ingest_seq >= count;
   };
   try {
     await writeFile(key, "", { mode: 0o600 });
     await command("scp", ["-q", "-o", "BatchMode=yes", "inonono:~/.config/anamnesis/token-hub-haiku.json", key]);
     await chmod(key, 0o600); assert.equal((await stat(key)).mode & 0o777, 0o600);
-    const tunnelPort = await freePort(), embedPort = await freePort();
+    const tunnelPort = await freePort();
     const control = join(secretRoot, "ssh.sock");
     tunnel = await startTunnel(["-M", "-S", control, "-o", "ForkAfterAuthentication=no", "-o", "ControlPersist=no", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-      "-L", `${tunnelPort}:127.0.0.1:19080`, "-L", `${embedPort}:127.0.0.1:18081`, "inonono"], 30000);
+      "-L", `${tunnelPort}:127.0.0.1:19080`, "inonono"], 30000);
     env.ANAMNESIS_LLM_BASE_URL = `http://127.0.0.1:${tunnelPort}`;
-    env.ANAMNESIS_EMBEDDING_BASE_URL = `http://127.0.0.1:${embedPort}`; env.ANAMNESIS_EMBEDDING_MODEL = "qwen3-embedding-0.6b"; env.ANAMNESIS_EMBEDDING_DIMENSIONS = "1024";
-    await log("resources", { owner, tunnel_pid: tunnel.pid, local_port: tunnelPort, embed_port: embedPort, credential_mode: "0600" });
+    await log("resources", { owner, tunnel_pid: tunnel.pid, local_port: tunnelPort, credential_mode: "0600" });
     // The same loader the daemon runs: fail before spending an hour if its lane configuration is incomplete. The bearer is kept only for redaction.
     const config = await loadProviderConfig(env); bearer = config.llm.apiKey;
-    assert.ok(config.llm.baseUrl && config.llm.apiKey, "daemon_llm_config_incomplete"); assert.ok(config.embedding, "daemon_embedding_config_incomplete");
-    await log("daemon_config", { model: env.ANAMNESIS_LLM_MODEL, dialect: env.ANAMNESIS_LLM_DIALECT, embedding_model: config.embedding.model, embedding_dimensions: config.embedding.dimensions,
+    assert.ok(config.llm.baseUrl && config.llm.apiKey, "daemon_llm_config_incomplete");
+    await log("daemon_config", { model: env.ANAMNESIS_LLM_MODEL, dialect: env.ANAMNESIS_LLM_DIALECT,
       extraction_prompt_file: env.ANAMNESIS_EXTRACTION_PROMPT_FILE ?? "default", relation_prompt_file: env.ANAMNESIS_RELATION_PROMPT_FILE ?? "default", scheduler_max_in_flight: schedulerMaxInFlight });
     const port = await freePort(); env.ANAMNESIS_NEO4J_URI = `bolt://127.0.0.1:${port}`;
     // Reserve an explicit port so docker start keeps the same Bolt endpoint.
@@ -233,7 +229,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
       catch (error) { if (!closedTransport(error)) throw error; await client!.close().catch(() => undefined); client = await connect(); return await client.request(method, params); }
     }) as RpcClient["request"] };
     const initial = await rpc.request("status", {});
-    assert.equal(initial.capabilities.extraction, true, "daemon_extraction_capability_missing"); assert.equal(initial.capabilities.embeddings, true, "daemon_embeddings_capability_missing");
+    assert.equal(initial.capabilities.extraction, true, "daemon_extraction_capability_missing");
     assert.notEqual(initial.workers.extraction.state, "unconfigured", "extraction_lane_unconfigured");
     await log("daemon_ready", { capabilities: initial.capabilities, workers: initial.workers });
     summary.stage = "ingest";
@@ -272,10 +268,10 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     await log("conversion", { source: fallback, rule: episodeSource.rule, records: converted.length });
     await verify(); count = Number((await snapshot()).episodes); assert.ok(count >= 200 && count <= 256, "episode_count_out_of_bounds");
     summary.episodes = count; durations.ingest_ms = Date.now() - ingestStart;
-    // The daemon keeps running: its worker lanes, not this script, own extraction, coverage, embeddings and cutover.
+    // The daemon keeps running: its worker lanes, not this script, own extraction, coverage and cutover.
     summary.stage = "workers";
     const workersStart = Date.now(), deadline = AbortSignal.timeout(WORKERS_DEADLINE_MS);
-    const trail: { idle_at: string; workers: RpcStatusResult["workers"]; outbox_pending: RpcStatusResult["outbox_pending"] }[] = [];
+    const trail: { idle_at: string; workers: RpcStatusResult["workers"] }[] = [];
     let idleEvents = 0, quotaSince: number | undefined;
     // Status is read only after an idle transition (never on a timer). Each read is also the no-op wake that lets a
     // pipeline the relation judge parked as "pending" resume on the daemon's next turn.
@@ -283,7 +279,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
       for (;;) {
         const arrival = await idle.next(deadline, "workers_deadline_exceeded"); idleEvents++;
         const status = await rpc.request("status", {});
-        const entry = { idle_at: new Date(arrival.at).toISOString(), workers: status.workers, outbox_pending: status.outbox_pending };
+        const entry = { idle_at: new Date(arrival.at).toISOString(), workers: status.workers };
         trail.push(entry); if (trail.length > 64) trail.shift();
         await log("workers_idle", entry);
         if (settled(status)) return status;
@@ -304,13 +300,6 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     // The selector must point at the generation the daemon's scheduler created and cut over by itself.
     assert.equal(active.generation_id, extraction.generation_id, "selector_generation_mismatch");
     assert.ok(Number(active.facts_active) >= 50, "facts_active_below_50");
-    const vectors = await countQuery("MATCH (v:EmbeddingVector) RETURN count(v) AS count");
-    // Attempt state lives in the daemon's embedding ledger file under the runtime root, not the graph.
-    const ledger = await readFile(join(root, "embedding-state.json"), "utf8").then(text => JSON.parse(text) as { episodes: Record<string, { state: string }> },
-      (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return { episodes: {} }; throw error; });
-    const quarantined = Object.values(ledger.episodes).filter(entry => entry.state === "quarantined").length;
-    summary.vectors = vectors; summary.embedding = { vectors, quarantined, lane: final.workers.embedding };
-    assert.equal(vectors, count, "vectors_not_equal_episodes");
     // Relation links are the relation judge's verdicts: CONTRASTS/INVALIDATES Fact->Fact links plus duplicate custody entries.
     const byType = Object.fromEntries((await driver.executeQuery("MATCH (:Fact)-[l]->(:Fact) RETURN type(l) AS type, count(l) AS n")).records.map(row => [String(row.get("type")), Number(row.get("n"))]));
     const contrasts = byType["CONTRASTS"] ?? 0, invalidates = byType["INVALIDATES"] ?? 0;
@@ -322,7 +311,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     summary.relation_links = { contrasts, invalidates, duplicates, total: contrasts + invalidates + duplicates, fact_links_by_type: byType, refused_claims: refused };
     summary.extraction_lane = { completed_total: extraction.completed_total, failed_total: extraction.failed_total, last_error: extraction.last_error };
     summary.workers = { status: final.workers, idle_events: idleEvents, trail_tail: trail.slice(-8) };
-    await log("workers_settled", { workers: final.workers, facts_active: active.facts_active, vectors, quarantined, relation_links: summary.relation_links, idle_events: idleEvents });
+    await log("workers_settled", { workers: final.workers, facts_active: active.facts_active, relation_links: summary.relation_links, idle_events: idleEvents });
     assert.ok(contrasts + invalidates + duplicates > 0, "relation_links_absent");
     // Evidence for the comparison doc: 20 source Episodes with the Facts the daemon derived from them and their relation links.
     const sampleRows = (await driver.executeQuery(`MATCH (f:Fact {generation:$generation})-[:DERIVED_FROM]->(e:Episode)
@@ -343,7 +332,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     const facts = await driver.executeQuery("MATCH (f:Fact {generation:$generation}) RETURN f.content AS content ORDER BY f.id LIMIT 64", { generation: active.generation_id });
     const queries = [...new Set(facts.records.map(row => String(row.get("content"))))].slice(0, 5);
     assert.equal(queries.length, 5, "recall_queries_insufficient");
-    const recall: { query: string; kinds: string[]; fact_count: number; fact_rank_min: number | null; ppr_used: boolean; channels: string[]; vector_reason: string; result_count: number; top: unknown[]; companions: unknown[] }[] = [];
+    const recall: { query: string; kinds: string[]; fact_count: number; fact_rank_min: number | null; channels: string[]; result_count: number; top: unknown[]; companions: unknown[] }[] = [];
     summary.recall = recall; summary.fact_rank_base = 1;
     for (const query of queries) {
       await log("recall_request", { query, limit: 20 });
@@ -352,7 +341,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
       const factResults = result.results.filter(item => item.kind === "Fact");
       const receipt = { query, kinds: result.results.map(item => item.kind), fact_count: factResults.length,
         fact_rank_min: factResults.length ? result.results.findIndex(item => item.kind === "Fact") + 1 : null,
-        ppr_used: result.diagnostics.ppr_used, channels: result.diagnostics.channels_used, vector_reason: result.diagnostics.vector_reason, result_count: result.results.length,
+        channels: result.diagnostics.channels_used, result_count: result.results.length,
         top: result.results.map(item => ({ ...item, content: item.content.slice(0, 200) })),
         companions: result.companions.map(item => ({ ...item, content: item.content.slice(0, 200) })) };
       recall.push(receipt); await log("recall", receipt);
@@ -362,9 +351,9 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     if (factHits < 3) deviations.push(`derived Fact ranking: Facts outranked by Episodes in ${5 - factHits}/5 queries`);
     durations.recall_ms = Date.now() - recallStart;
     assert.equal(recall.length, 5, "recall_count_not_5");
-    assert.ok(recall.some(result => result.kinds.includes("Fact") && result.ppr_used), "recall_no_fact_with_ppr");
-    // Every query must run the vector channel over the daemon-produced vectors and use PPR.
-    assert.ok(recall.every(result => result.channels.includes("vector") && result.vector_reason === "available" && result.ppr_used), "recall_channels_incomplete");
+    assert.ok(recall.some(result => result.kinds.includes("Fact")), "recall_no_fact");
+    // Every query is a Fact's full text, so the BM25 channel must answer it.
+    assert.ok(recall.every(result => result.channels.includes("bm25")), "recall_channels_incomplete");
     summary.stage = "storage_retry";
     const crashStart = Date.now();
     const firstEpisode = String((await driver.executeQuery("MATCH (e:Episode) RETURN e.id AS id ORDER BY e.ingest_seq LIMIT 1")).records[0]!.get("id"));
@@ -377,7 +366,6 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     const restartedAt = new Date().toISOString(); await command("docker", ["start", name]); await ready(restartedAt);
     assert.equal((await rpc.request("remember", converted[0])).created, false);
     const afterVerify = await verify(), after = await snapshot(); assert.deepEqual(after, before);
-    assert.equal(beforeVerify.status.outbox_pending, 0); assert.equal(afterVerify.status.outbox_pending, 0);
     durations.storage_retry_ms = Date.now() - crashStart;
     summary.storage_retry = { before, after, equal: true, before_verify: beforeVerify, after_verify: afterVerify, retry: "existing delivery returned as duplicate after storage recovered", refused_code: "storage_unavailable" };
     summary.status = "passed"; summary.stage = "complete";
@@ -420,7 +408,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     summary.daemon_stdout_events = lines?.counts() ?? null; summary.daemon_stderr_bytes = stderrBytes;
     await writeFile(join(evidence, "cleanup-receipts.md"), receipts.join("\n\n") + "\n");
     await writeFile(join(evidence, "e2e-summary.json"), redact(JSON.stringify(summary, null, 2)) + "\n");
-    await log("complete", { status: summary.status, episodes: summary.episodes, facts_active: summary.facts_active, vectors: summary.vectors, relation_links: summary.relation_links, durations });
+    await log("complete", { status: summary.status, episodes: summary.episodes, facts_active: summary.facts_active, relation_links: summary.relation_links, durations });
   }
 }
 if (import.meta.main) await runE2eDaemon(process.env.ANAMNESIS_QA_EVIDENCE_DIR ? resolve(process.env.ANAMNESIS_QA_EVIDENCE_DIR) : undefined);

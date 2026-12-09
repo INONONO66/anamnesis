@@ -10,7 +10,6 @@ import { sha256 } from "./digest.ts";
 import { receiptTime, receiptHash, ReceiptError } from "./receipts.ts";
 import { type InstallationContext, type PolicyState, requireInstallation } from "./policy.ts";
 import type { StoreCore } from "./core.ts";
-import type { ConductingStore } from "./conducting-store.ts";
 import { journalAttempt, type ExtractionJournalEntry } from "./extraction-journal.ts";
 
 /** Internal lease request: the engine names the provider that will run the task (never an RPC caller). */
@@ -35,7 +34,7 @@ function checkAttemptOutput(request: CompleteExtractionAttempt, task: ModelTask,
 }
 
 export class ExtractionStore {
-  constructor(private readonly core: StoreCore, private readonly conducting: ConductingStore) {}
+  constructor(private readonly core: StoreCore) {}
 
   private async taskEntry(taskId: string): Promise<ExtractionJournalEntry> {
     const entry = await this.core.extractionJournal.byTask(taskId);
@@ -73,11 +72,6 @@ export class ExtractionStore {
       await tx.run(`MATCH (m:Meta {key:'meta'})
         CREATE (:ExtractionGeneration {id:$id,body:$body,creation_body:$body,state:$state,
           covered_ingest_seq:0,source_high_watermark:m.ingest_seq})`, { id: value.id, body, state: value.state });
-      const retained = await tx.run(`MATCH ()-[l:MENTIONS|RELATES_TO|DERIVED_FROM]->() WHERE l.generation=$id RETURN l.id LIMIT 1`, {id:value.id});
-      await tx.run(`MERGE (c:ConductingArcCoverage {stream:'extraction',generation:$id})
-        SET c.state=$state`, {id:value.id,state:retained.records.length ? "UNAVAILABLE" : "COMPLETE"});
-      if (retained.records.length) await this.conducting.invalidateConductingTx(tx);
-      await this.conducting.conductingRevisionTx(tx);
       return value;
     });
   }

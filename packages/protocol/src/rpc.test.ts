@@ -89,7 +89,7 @@ describe("strict versioned RPC requests", () => {
     expect(RPC_METHODS).toContain("projection");
     expect(RpcCapabilities.parse({
       methods: [...RPC_METHODS], recall: false, policy: false,
-      extraction: false, embeddings: false, projection: true, writer_fence: "database",
+      extraction: false, projection: true, writer_fence: "database",
     }).methods).toEqual([...RPC_METHODS]);
   });
 
@@ -176,7 +176,6 @@ describe("strict RPC responses", () => {
       recall: false,
       policy: false,
       extraction: false,
-      embeddings: false,
       projection: false,
       writer_fence: "local_only",
     };
@@ -200,9 +199,8 @@ describe("strict RPC responses", () => {
       data_incarnation: uuid,
       fs_epoch: uuid,
       queue: { pending: 0, capacity: RPC_LIMITS.queued_requests },
-      outbox_pending: null,
       capabilities,
-      workers: { embedding: { pending: null, drained_total: 0, quarantined_total: 0, last_error: null }, extraction: { state: "unconfigured" } },
+      workers: { extraction: { state: "unconfigured" } },
     };
     const object = { hash, size: RPC_LIMITS.object_bytes, media_type: "text/plain" };
     const valid = [

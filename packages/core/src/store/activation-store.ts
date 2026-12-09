@@ -3,16 +3,19 @@ import { ExtractionAttempt, Generation, ModelTask, Coverage } from "@anamnesis/p
 import { AdvanceExtractionCoverage, SelectExtractionGeneration, ExtractionSelection, ReadExtractionCoverage, ExtractionCoverageRead, canonicalExtractionBody, extractionBodyDigest } from "@anamnesis/protocol";
 import { ExtractionPipeline, ExtractionAuditError } from "@anamnesis/protocol";
 import { z } from "zod";
-import { embeddingProfileId } from "../embedding.ts";
-import { GraphAccessError } from "./conducting.ts";
 import { receiptTime } from "./receipts.ts";
 import { type InstallationContext, type PolicyState, requireInstallation } from "./policy.ts";
 import type { StoreCore } from "./core.ts";
 import { extractionEntryOmission, type MaterializationStore } from "./materialization-store.ts";
 import type { ExtractionJournalEntry } from "./extraction-journal.ts";
 import type { ExtractionStore } from "./extraction-store.ts";
-import type { ConductingStore } from "./conducting-store.ts";
 import { GenerationReadinessError } from "./extraction-store.ts";
+
+/** A cutover refuses when the access indexes it relies on are not online. */
+class GraphAccessError extends Error {
+  readonly code = "ordered_probe_unavailable";
+  constructor() { super("ordered_probe_unavailable"); this.name = "GraphAccessError"; }
+}
 
 /** An advance must start at the cursor the caller saw and move forward by at most 256. */
 function checkCoverageAdvance(request: AdvanceExtractionCoverage, covered: number): void {
@@ -40,9 +43,9 @@ type CoveredSource = Neo4jRecord<{ id: string; seq: number }>;
  * nonexistent generation-scoped derived indexes or an ordered query plan. */
 async function checkAccessIndexesTx(tx: ManagedTransaction): Promise<void> {
   const indexes = await tx.run(`SHOW INDEXES YIELD name,state WHERE name IN $names RETURN name,state`, {
-    names: ["conducting_arc_source_link", "conducting_arc_coverage", "extraction_coverage_key", "extraction_generation_id", "meta_key", "fact_generation_id", "entity_generation_key", "entity_witness"],
+    names: ["extraction_coverage_key", "extraction_generation_id", "meta_key", "fact_generation_id", "entity_generation_key", "entity_witness"],
   });
-  if (indexes.records.length !== 8 || indexes.records.some(index => index.get("state") !== "ONLINE")) throw new GraphAccessError("ordered_probe_unavailable");
+  if (indexes.records.length !== 6 || indexes.records.some(index => index.get("state") !== "ONLINE")) throw new GraphAccessError();
 }
 
 /** Every DERIVED_FROM link of the generation names its Fact, source and link id, within the bounded view. */
@@ -62,17 +65,8 @@ async function entityWitnessesBadTx(tx: ManagedTransaction, generation: string, 
   return entities.records.length > maxDerived || entities.records.some(row => row.get("witnesses") !== 1);
 }
 
-/** The selected embedding profile must be the only configured one and must cover every Fact of the generation. */
-async function embeddingCoverageBadTx(tx: ManagedTransaction, profileId: string, generation: string): Promise<boolean> {
-  const configured = await tx.run(`MATCH (p:EmbeddingProfile) RETURN p.id AS id`);
-  const missing = await tx.run(`MATCH (f:Fact {generation:$generation})
-    WHERE NOT EXISTS { MATCH (:EmbeddingVector {fact_id:f.id,profile_id:$profile}) }
-    RETURN f.id AS id LIMIT 1`, { generation, profile: profileId });
-  return configured.records.length !== 1 || configured.records[0]?.get("id") !== profileId || missing.records.length > 0;
-}
-
 export class ActivationStore {
-  constructor(private readonly core: StoreCore, private readonly materialization: MaterializationStore, private readonly extraction: ExtractionStore, private readonly conducting: ConductingStore) {}
+  constructor(private readonly core: StoreCore, private readonly materialization: MaterializationStore, private readonly extraction: ExtractionStore) {}
 
   async readExtractionPipeline(id: string, context: InstallationContext): Promise<ExtractionPipeline> {
     const result = await this.core.extractionTx(context,async(tx,policy)=>{
@@ -107,7 +101,7 @@ export class ActivationStore {
       const omission = this.extractionPipelineOmission(pipeline);
       if (omission) return extractionBodyDigest({ prior, ...omission });
       if (pipeline.state !== 'known' || pipeline.claim.state !== 'succeeded' || pipeline.judge?.state !== 'succeeded') throw new ExtractionAuditError('extraction_audit_incomplete');
-      // These rows seal audit work only, never materialization/embedding readiness.
+      // These rows seal audit work only, never materialization readiness.
       return extractionBodyDigest({prior,pipeline_id:task.id,judge_attempt_id:pipeline.judge_attempt!.id,decisions:pipeline.decisions.map(d=>d.disposition)});
     }
     if (attempt.state !== "succeeded" || !["retain", "correct"].includes(attempt.disposition ?? "")) return extractionBodyDigest({ prior, id: attempt.id, seq: attempt.source_ingest_seq, state: attempt.state, reason: attempt.reason, disposition: attempt.disposition });
@@ -184,15 +178,6 @@ export class ActivationStore {
       || values.some(value => value.covered_ingest_seq !== live || value.required_ingest_seq !== live)) throw new GenerationReadinessError("coverage_incomplete");
     return live;
   }
-  /** Conducting-arc coverage of the extraction stream must be complete and the retained snapshot clean. */
-  private async conductingReadyTx(tx: ManagedTransaction, generation: string): Promise<void> {
-    const conducting = await tx.run(`MATCH (m:Meta {key:'meta'})
-      MATCH (c:ConductingArcCoverage {stream:'extraction',generation:$id})
-      RETURN m.conducting_arc_ready AS ready,c.state AS state`, { id: generation });
-    if (conducting.records[0]?.get("ready") !== true || conducting.records[0]?.get("state") !== "COMPLETE") throw new GraphAccessError("degree_probe_unavailable");
-    const retained = await this.conducting.conductingSnapshotTx(tx, 10000);
-    if (retained.report.truncated || retained.report.issues.length) throw new GraphAccessError("degree_probe_unavailable");
-  }
   /** Every covered source carries materialization custody or an explicitly sealed omission, within the bounded custody view. */
   private async derivedCustodyBadTx(tx: ManagedTransaction, target: Generation, sources: CoveredSource[], maxDerived: number): Promise<boolean> {
     const facts = await tx.run(`MATCH (f:Fact {generation:$generation})
@@ -216,8 +201,7 @@ export class ActivationStore {
    * materialization custody. Audit success without an accepted proposal and
    * consumption remains insufficient. Every source in the covered prefix
    * must have materialization custody or an explicitly sealed omission, every
-   * derived link and entity witness must be in order, and the selected
-   * embedding profile must cover every source. Returns the unmet prerequisites. */
+   * derived link and entity witness must be in order. Returns the unmet prerequisites. */
   private async activationCausesTx(tx: ManagedTransaction, target: Generation, policy: PolicyState, live: number): Promise<string[]> {
     const sources = await tx.run<{ id: string; seq: number }>(`MATCH (e:Element:Episode) WHERE e.ingest_seq > 0 AND e.ingest_seq <= $seq
       RETURN e.id AS id,e.ingest_seq AS seq LIMIT 257`, { seq: live });
@@ -227,9 +211,7 @@ export class ActivationStore {
     const custodyBad = await this.derivedCustodyBadTx(tx, target, sources.records, maxDerived);
     const linkBad = await derivedLinksBadTx(tx, target.id, maxDerived);
     const witnessBad = await entityWitnessesBadTx(tx, target.id, policy.policy_revision, maxDerived);
-    const embeddingCoverageBad = this.core.embeddingProvider ? await embeddingCoverageBadTx(tx, embeddingProfileId(this.core.embeddingProvider.profile), target.id) : false;
     return [
-      ...(embeddingCoverageBad ? ["selected_model_embedding_coverage"] : []),
       ...(custodyBad ? ["derived_authority_and_links"] : []),
       ...(witnessBad ? ["entity_witness_policy_coverage"] : []),
       ...(linkBad ? ["invalidation_mapping_equivalence"] : []),
@@ -245,7 +227,6 @@ export class ActivationStore {
       const target = await this.core.extractionRecordTx(tx, "ExtractionGeneration", request.generation_id, Generation);
       if (target.state !== "catching_up" && target.state !== "active") throw new Error("generation_not_caught_up");
       const live = await this.coverageCompleteTx(tx, target);
-      await this.conductingReadyTx(tx, target.id);
       await checkAccessIndexesTx(tx);
       const causes = await this.activationCausesTx(tx, target, policy, live);
       if (causes.length) throw new GenerationReadinessError("activation_prerequisite_unavailable", causes);
@@ -253,8 +234,8 @@ export class ActivationStore {
       await tx.run(`MATCH (g:ExtractionGeneration {id:$id}), (s:Meta {key:'extraction_selector'})
         SET g.state='active',g.body=$body,s.generation_id=$id,s.selector_version=s.selector_version+1`, { id: target.id, body: canonicalExtractionBody(activated) });
       await tx.run(`MERGE (r:DerivedServingReadiness {generation:$generation})
-        SET r.state='COMPLETE',r.profile_id=$profile,r.policy_revision=$policy,r.covered_ingest_seq=$seq,r.link_revision=$revision`, { generation: target.id,
-          profile: this.core.embeddingProvider ? embeddingProfileId(this.core.embeddingProvider.profile) : "embeddings-disabled-v1", policy: policy.policy_revision, seq: live, revision: live });
+        SET r.state='COMPLETE',r.policy_revision=$policy,r.covered_ingest_seq=$seq,r.link_revision=$revision
+        REMOVE r.profile_id`, { generation: target.id, policy: policy.policy_revision, seq: live, revision: live });
       return activated;
     });
   }
