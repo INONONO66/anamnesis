@@ -345,8 +345,6 @@ dbTest("storage-backed RPCs pass through to the engine under the caller's custod
   expect(recall.results.map(item => item.id)).toEqual([committed.id]);
   expect(recall).toMatchObject({ renderer: "canonical-jsonl-v1", diagnostics: { pipeline: "derived-hybrid-v1", vector_reason: "not_configured", channels_used: ["bm25"] } });
   expect(await runtime.reportOutcome({ usage_id: recall.usage_id, idempotency_key: uuidv7(), reward: -1 }, autoContext)).toEqual({ reward: -1, applied: true });
-  await expect(runtime.graphEnvelope({ seed_ids: [committed.id] }, receiptContext)).rejects.toMatchObject({ code: "degree_probe_unavailable" });
-  await expect(runtime.graphEnvelope({ seed_ids: [committed.id], T: 1_757_376_000_000 }, receiptContext)).rejects.toMatchObject({ code: "degree_probe_unavailable" });
   const policyId = uuidv7();
   expect(await runtime.setPolicy({ policy_id: policyId, selector: { source: "runtime-test" }, scope: "content" }, receiptContext)).toMatchObject({ action: "deny", applied: true });
   expect(await runtime.revokePolicy({ policy_id: policyId }, receiptContext)).toMatchObject({ action: "revoke", applied: true });

@@ -343,7 +343,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     const facts = await driver.executeQuery("MATCH (f:Fact {generation:$generation}) RETURN f.content AS content ORDER BY f.id LIMIT 64", { generation: active.generation_id });
     const queries = [...new Set(facts.records.map(row => String(row.get("content"))))].slice(0, 5);
     assert.equal(queries.length, 5, "recall_queries_insufficient");
-    const recall: { query: string; kinds: string[]; fact_count: number; fact_rank_min: number | null; ppr_used: boolean; channels: string[]; vector_reason: string; result_count: number; top: unknown[]; companions: unknown[] }[] = [];
+    const recall: { query: string; kinds: string[]; fact_count: number; fact_rank_min: number | null; channels: string[]; vector_reason: string; result_count: number; top: unknown[]; companions: unknown[] }[] = [];
     summary.recall = recall; summary.fact_rank_base = 1;
     for (const query of queries) {
       await log("recall_request", { query, limit: 20 });
@@ -352,7 +352,7 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
       const factResults = result.results.filter(item => item.kind === "Fact");
       const receipt = { query, kinds: result.results.map(item => item.kind), fact_count: factResults.length,
         fact_rank_min: factResults.length ? result.results.findIndex(item => item.kind === "Fact") + 1 : null,
-        ppr_used: result.diagnostics.ppr_used, channels: result.diagnostics.channels_used, vector_reason: result.diagnostics.vector_reason, result_count: result.results.length,
+        channels: result.diagnostics.channels_used, vector_reason: result.diagnostics.vector_reason, result_count: result.results.length,
         top: result.results.map(item => ({ ...item, content: item.content.slice(0, 200) })),
         companions: result.companions.map(item => ({ ...item, content: item.content.slice(0, 200) })) };
       recall.push(receipt); await log("recall", receipt);
@@ -362,9 +362,9 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
     if (factHits < 3) deviations.push(`derived Fact ranking: Facts outranked by Episodes in ${5 - factHits}/5 queries`);
     durations.recall_ms = Date.now() - recallStart;
     assert.equal(recall.length, 5, "recall_count_not_5");
-    assert.ok(recall.some(result => result.kinds.includes("Fact") && result.ppr_used), "recall_no_fact_with_ppr");
-    // Every query must run the vector channel over the daemon-produced vectors and use PPR.
-    assert.ok(recall.every(result => result.channels.includes("vector") && result.vector_reason === "available" && result.ppr_used), "recall_channels_incomplete");
+    assert.ok(recall.some(result => result.kinds.includes("Fact")), "recall_no_fact");
+    // Every query must run the vector channel over the daemon-produced vectors.
+    assert.ok(recall.every(result => result.channels.includes("vector") && result.vector_reason === "available"), "recall_channels_incomplete");
     summary.stage = "storage_retry";
     const crashStart = Date.now();
     const firstEpisode = String((await driver.executeQuery("MATCH (e:Episode) RETURN e.id AS id ORDER BY e.ingest_seq LIMIT 1")).records[0]!.get("id"));

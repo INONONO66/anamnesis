@@ -452,11 +452,6 @@ export class Runtime {
     await this.refresh();
     if (!this.available) throw new RpcFault("storage_unavailable", "database unavailable", true);
   }
-  async graphEnvelope(params: { seed_ids: string[]; T?: number }, context: InstallationContext) {
-    await this.installation.assertOwned();
-    await this.requireStorage();
-    return this.engine.graphEnvelope(params.seed_ids, params.T === undefined ? {} : { T: params.T }, context);
-  }
 
 
   async createExtractionPipeline(params: CreateExtractionPipeline, context: InstallationContext) {

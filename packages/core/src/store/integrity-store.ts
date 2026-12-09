@@ -2,7 +2,7 @@ import { MemoryElement } from "@anamnesis/protocol";
 import { EpisodeLineageError } from "@anamnesis/protocol";
 import { historicalEligibility, type EligibilityReason } from "../legacy-format.ts";
 import { z } from "zod";
-import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./conducting.ts";
+import { type TopologyRow, TOPOLOGY_QUERY, topologyExpectations } from "./topology.ts";
 import { sha256, CANONICAL_DIGEST, StorageContractError, elementDigest, tupleHash } from "./digest.ts";
 import { type ElementProperties, type ElementNode, nodeProps, StoredHash, decodeHistoricalElement, toElement } from "./records.ts";
 import type { StoreCore } from "./core.ts";

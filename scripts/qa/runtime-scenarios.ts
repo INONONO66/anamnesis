@@ -56,18 +56,12 @@ const CASE_TEST_PATHS = new Map<string, string[]>([
   ["extraction-dispositions", ["scripts/qa/extraction-audit.test.ts"]],
   ["generation-model-cutover", ["scripts/qa/extraction-generation-lifecycle.test.ts"]],
   ["coverage-reader-aba", ["scripts/qa/extraction-generation-lifecycle.test.ts"]],
-  ["envelope-access-plan", ["scripts/qa/graph-envelope-access.test.mjs"]],
-  ["gds-solver-20", ["scripts/qa/gds-solver-20.test.ts"]],
-  ["derived-recall", ["scripts/qa/graph-ppr-real.test.mjs"]],
   ["archive-authority", ["app/anamnesis/archive-manifest.test.mjs"]],
   ["restore-activation", ["app/anamnesis/restore-authority.test.mjs"]],
   ["restore-source-rebind", ["app/anamnesis/backup-operation.test.mjs"]],
   ["upgrade-compatibility", ["app/anamnesis/archive-manifest.test.mjs"]],
   ["calibration-and-scale", ["scripts/qa/recall-calibration-retention.test.ts"]],
   ["retention-aged", ["scripts/qa/recall-calibration-retention.test.ts"]],
-  ["g004-envelope-access", [
-    "scripts/qa/graph-envelope-access.test.mjs",
-  ]],
   ["v01-acceptance", [
     "scripts/qa/runtime-release-acceptance.test.ts",
   ]],

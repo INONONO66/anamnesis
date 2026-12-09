@@ -4,7 +4,7 @@ import neo4j from "neo4j-driver";
 import { EpisodeLineageError, SCHEMA_ID, type SemanticClaim, type SemanticSourceContext, extractionBodyDigest, validateSemanticClaim } from "@anamnesis/protocol";
 import { CANONICAL_DIGEST, StorageContractError, canonicalJson, elementDigest, linkIdemKey, originKey, semanticClaimTime, sessionKey, sha256, tupleHash, validatedFactTime, verifyLineageRetry } from "./digest.ts";
 import { decodeHistoricalElement, nodeProps, recordsToObjects, relProps, toElement } from "./records.ts";
-import { arcIdentity, arcTuple, conductingPartition, topologyExpectations, type TopologyRow } from "./conducting.ts";
+import { topologyExpectations, type TopologyRow } from "./topology.ts";
 import { type CacheEvidence, cacheExpectations, cacheMatches } from "./hit-cache.ts";
 import { ReceiptError, luceneQuery } from "./receipts.ts";
 import { policyBody, policySelector, requireInstallation } from "./policy.ts";
@@ -146,16 +146,7 @@ describe("records", () => {
   });
 });
 
-describe("conducting", () => {
-  test("partitions, identities and tuples are derived from the arc row", () => {
-    expect(conductingPartition("NEXT_EPISODE", null)).toEqual({ stream: "cache", generation: 0 });
-    expect(conductingPartition("HAS_MEMBER", 3)).toEqual({ stream: "community", generation: 3 });
-    expect(conductingPartition("MENTIONS", 2)).toEqual({ stream: "extraction", generation: 2 });
-    const row = { source_id: "s", link_id: "l", peer_id: "p", role: "MENTIONS", generation: 2, source_extraction_generation: null };
-    expect(arcIdentity(row)).toBe('["s","l"]');
-    expect(arcTuple(row)).toBe('["s","l","p","MENTIONS",2,null]');
-  });
-
+describe("topology", () => {
   test("topologyExpectations derives parents from the explicit previous record or the session order", () => {
     const row = (id: string, record: string, previousRecord: string | null, ingestSeq: number, sessionKey = "k1"): TopologyRow =>
       ({ id, sessionKey, record, previousRecord, timeUtc: "t", ingestSeq, version: null, actual: [] });

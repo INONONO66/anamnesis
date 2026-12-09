@@ -91,8 +91,8 @@ test("a vector rank-1 Fact outranks an equal-confidence Fact absent from that ch
 
   const { items: [vectorHit, unembedded], dump } = await scored(result, ["vectorHit", "unembedded"]);
   assert(vectorHit && unembedded);
-  expect(vectorHit.channels).toEqual(["bm25", "vector", "ppr"]);
-  expect(unembedded.channels).toEqual(["bm25", "ppr"]);
+  expect(vectorHit.channels).toEqual(["bm25", "vector"]);
+  expect(unembedded.channels).toEqual(["bm25"]);
   assert.equal(vectorHit.mass, unembedded.mass, dump);
   assert.ok(vectorHit.relevance > unembedded.relevance, dump);
   assert.ok(vectorHit.score > unembedded.score, dump);

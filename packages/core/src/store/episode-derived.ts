@@ -86,7 +86,7 @@ async function replyEpisodesTx(tx: ManagedTransaction, episodes: readonly Episod
   };
 }
 
-/** Cache writes never touch originals, topology, conducting coverage or serving revisions. */
+/** Cache writes never touch originals, topology or serving revisions. */
 export class EpisodeDerivedStore {
   constructor(private readonly core: StoreCore) {}
 

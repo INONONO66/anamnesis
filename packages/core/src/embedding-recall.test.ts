@@ -68,7 +68,7 @@ function base(budget: RpcOutputBudget): RpcRecallResult {
   return { usage_id: id(999), results: [], companions: [], entities: [], context_text: "", used_budget: 0,
     renderer: "canonical-jsonl-v1", budget, diagnostics: { pipeline: "derived-hybrid-v1", now: 0, T: 0, policy_revision: 0,
       channels_used: ["bm25"], vector_reason: "not_configured", embedding_profile_id: null, candidate_count: 2, skipped_bundles: 0,
-      ppr_used: false, identity_mode: "exact_episode_id" } };
+      identity_mode: "exact_episode_id" } };
 }
 
 test("model incarnation, dimensions, finite unit norm and profile templates are strict", () => {

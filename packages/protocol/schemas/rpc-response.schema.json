@@ -84,7 +84,7 @@
                   "type": "object",
                   "properties": {
                     "methods": {
-                      "maxItems": 36,
+                      "maxItems": 35,
                       "type": "array",
                       "items": {
                         "type": "string",
@@ -110,7 +110,6 @@
                           "object.commit",
                           "remember",
                           "remember.batch",
-                          "graph.envelope",
                           "hit-cache.verify",
                           "hit-cache.rebuild",
                           "backup",
@@ -337,7 +336,7 @@
                   "type": "object",
                   "properties": {
                     "methods": {
-                      "maxItems": 36,
+                      "maxItems": 35,
                       "type": "array",
                       "items": {
                         "type": "string",
@@ -363,7 +362,6 @@
                           "object.commit",
                           "remember",
                           "remember.batch",
-                          "graph.envelope",
                           "hit-cache.verify",
                           "hit-cache.rebuild",
                           "backup",
@@ -3130,264 +3128,6 @@
             },
             "method": {
               "type": "string",
-              "const": "graph.envelope"
-            },
-            "result": {
-              "type": "object",
-              "properties": {
-                "nodes": {
-                  "maxItems": 2000,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                  }
-                },
-                "arcs": {
-                  "maxItems": 20000,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "source_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "link_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "peer_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "NEXT_EPISODE",
-                          "MENTIONS",
-                          "RELATES_TO",
-                          "HAS_MEMBER",
-                          "DERIVED_FROM"
-                        ]
-                      },
-                      "generation": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "source_extraction_generation": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "source_id",
-                      "link_id",
-                      "peer_id",
-                      "role",
-                      "generation",
-                      "source_extraction_generation"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "probes": {
-                  "maxItems": 128,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "source_id": {
-                        "type": "string",
-                        "format": "uuid",
-                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                      },
-                      "count": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 256
-                      },
-                      "saturated": {
-                        "type": "boolean"
-                      },
-                      "coverage": {
-                        "type": "string",
-                        "const": "complete"
-                      }
-                    },
-                    "required": [
-                      "source_id",
-                      "count",
-                      "saturated",
-                      "coverage"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "truncated": {
-                  "type": "boolean"
-                },
-                "pin": {
-                  "type": "object",
-                  "properties": {
-                    "policy_revision": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "generation_id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
-                    },
-                    "coverage_revision": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "covered_ingest_seq": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "T": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "policy_revision",
-                    "generation_id",
-                    "coverage_revision",
-                    "covered_ingest_seq",
-                    "T"
-                  ],
-                  "additionalProperties": false
-                },
-                "overflow": {
-                  "type": "object",
-                  "properties": {
-                    "nodes": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "arcs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "saturated_sources": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 128
-                    }
-                  },
-                  "required": [
-                    "nodes",
-                    "arcs",
-                    "saturated_sources"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "required": [
-                "nodes",
-                "arcs",
-                "probes",
-                "truncated",
-                "pin",
-                "overflow"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "jsonrpc",
-            "id",
-            "structure_revision",
-            "policy_revision",
-            "server_time",
-            "method",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
-                  "x-maxUtf8Bytes": 128
-                }
-              ]
-            },
-            "structure_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "policy_revision": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "server_time": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "method": {
-              "type": "string",
               "const": "recall"
             },
             "result": {
@@ -3610,8 +3350,7 @@
                                 "identity",
                                 "bm25",
                                 "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -3868,8 +3607,7 @@
                                 "identity",
                                 "bm25",
                                 "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4107,8 +3845,7 @@
                                 "identity",
                                 "bm25",
                                 "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4365,8 +4102,7 @@
                                 "identity",
                                 "bm25",
                                 "vector",
-                                "session",
-                                "ppr"
+                                "session"
                               ]
                             }
                           }
@@ -4519,8 +4255,7 @@
                           "identity",
                           "bm25",
                           "vector",
-                          "session",
-                          "ppr"
+                          "session"
                         ]
                       }
                     },
@@ -4558,9 +4293,6 @@
                       "minimum": 0,
                       "maximum": 177
                     },
-                    "ppr_used": {
-                      "type": "boolean"
-                    },
                     "identity_mode": {
                       "type": "string",
                       "const": "exact_episode_id"
@@ -4576,7 +4308,6 @@
                     "embedding_profile_id",
                     "candidate_count",
                     "skipped_bundles",
-                    "ppr_used",
                     "identity_mode"
                   ],
                   "additionalProperties": false

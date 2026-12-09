@@ -157,6 +157,12 @@ export class StoreCore {
       }
     }
   }
+  /** An implicit transaction: the only kind that may run `CALL { ... } IN TRANSACTIONS` batches. */
+  async runBatched(cypher: string): Promise<void> {
+    const session = this.driver.session({ database: this.database });
+    try { await session.run(cypher); }
+    finally { await session.close(); }
+  }
   async withReadTx<Result>(
     work: (tx: ManagedTransaction) => Promise<Result>,
   ): Promise<Result> {
@@ -174,7 +180,7 @@ export class StoreCore {
         if (epoch === undefined) {
           // Compatibility Store writers also serialize physical/cache changes.
           await tx.run(`MERGE (m:Meta {key:'meta'}) ON CREATE SET m.ingest_seq=0
-            SET m.conducting_write_lock=true REMOVE m.conducting_write_lock`);
+            SET m.write_lock=true REMOVE m.write_lock`);
         } else {
           // Acquire Meta's write lock before reading the epoch, and hold it
           // through commit against concurrent claims.

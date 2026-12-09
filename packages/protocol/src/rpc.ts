@@ -27,7 +27,7 @@ export const RPC_METHODS = [
   "extraction.audit.create", "extraction.audit.run", "extraction.audit.status",
   "identity.status", "identity.rebuild", "identity.correct", "identity.directory", "people.list", "people.show",
   "spaces.import", "spaces.list", "spaces.rebuild", "replies.rebuild",
-  "object.commit", "remember", "remember.batch", "graph.envelope", "hit-cache.verify", "hit-cache.rebuild", "backup", "restore", "backup.status", "restore.status", "policy.set", "policy.revoke", "recall", "report_outcome", "embedding.recover", "embedding.status", "embedding.requeue", "projection",
+  "object.commit", "remember", "remember.batch", "hit-cache.verify", "hit-cache.rebuild", "backup", "restore", "backup.status", "restore.status", "policy.set", "policy.revoke", "recall", "report_outcome", "embedding.recover", "embedding.status", "embedding.requeue", "projection",
 ] as const;
 export const RpcMethod = z.enum(RPC_METHODS);
 export type RpcMethod = z.infer<typeof RpcMethod>;
@@ -233,7 +233,7 @@ export const RpcEmbeddingRequeueParams = z.strictObject({
 export type RpcEmbeddingRequeueParams = z.input<typeof RpcEmbeddingRequeueParams>;
 export const RpcEmbeddingRequeueResult = z.strictObject({ requeued: counter });
 export type RpcEmbeddingRequeueResult = z.infer<typeof RpcEmbeddingRequeueResult>;
-export const RpcRecallChannel = z.enum(["identity", "bm25", "vector", "session", "ppr"]);
+export const RpcRecallChannel = z.enum(["identity", "bm25", "vector", "session"]);
 export const RpcRecallItem = z.discriminatedUnion("kind", [
   z.strictObject({ id: z.uuidv7(), kind: z.literal("Episode"), schema: z.enum(EPISODE_SCHEMAS), epistemic: z.literal("observed"), content: boundedString(RPC_LIMITS.frame_bytes), time: TimePoint, score: z.number().nonnegative(), relevance: z.number().nonnegative(), mass: z.number().min(0).max(1), utility: z.number().min(-1).max(1), rank: counter.max(63).optional(), sources: z.array(z.uuidv7()).length(1), provenance: z.strictObject({ derived_from: z.array(z.strictObject({ id: z.uuidv7(), kind: z.enum(["Episode", "Fact"]), visible_at_T: z.boolean() })).length(1), supersedes: z.array(z.strictObject({ id: z.uuidv7(), content: boundedString(RPC_LIMITS.frame_bytes) })).max(8), supersedes_redacted: z.boolean(), contrasts: z.array(z.uuidv7()).max(4), warnings: z.array(z.strictObject({ code: z.enum(["supersedes_withheld", "supersedes_incomplete"]), content: boundedString(512) })).max(2) }), channels: z.array(RpcRecallChannel).max(4) }),
   z.strictObject({ id: z.uuidv7(), kind: z.literal("Fact"), schema: z.literal(SCHEMA_ID.CLAIM), epistemic: z.literal("derived"), content: boundedString(RPC_LIMITS.frame_bytes), time: TimePoint, score: z.number().nonnegative(), relevance: z.number().nonnegative(), mass: z.number().min(0).max(1), utility: z.number().min(-1).max(1), rank: counter.max(63).optional(), sources: z.array(z.uuidv7()).min(1).max(16),
@@ -251,7 +251,7 @@ export const RpcRecallResult = z.strictObject({
     channels_used: z.array(RpcRecallChannel).max(4),
     vector_reason: z.enum(["not_configured", "not_requested", "provider_unavailable", "provider_rejected", "profile_mismatch", "invalid_vector", "input_too_large", "available"]),
     embedding_profile_id: RpcHash.nullable(), candidate_count: counter.max(177), skipped_bundles: counter.max(177),
-    ppr_used: z.boolean(), identity_mode: z.literal("exact_episode_id"),
+    identity_mode: z.literal("exact_episode_id"),
   }),
 });
 export type RpcRecallResult = z.infer<typeof RpcRecallResult>;
@@ -266,17 +266,6 @@ export const RpcProjectionResult = z.strictObject({
   })),
 });
 export type RpcProjectionResult = z.infer<typeof RpcProjectionResult>;
-
-const ConductingArcRow = z.strictObject({
-  source_id: z.uuidv7(), link_id: z.uuidv7(), peer_id: z.uuidv7(),
-  role: z.enum(["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "HAS_MEMBER", "DERIVED_FROM"]),
-  generation: z.number().int().nonnegative().nullable(),
-  source_extraction_generation: z.number().int().nonnegative().nullable(),
-});
-const ConductingArcProbeResult = z.strictObject({
-  source_id: z.uuidv7(), count: z.number().int().min(0).max(256),
-  saturated: z.boolean(), coverage: z.literal("complete"),
-});
 
 // The last sextet's unused bits must be zero, not merely decodable by Buffer.
 const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
@@ -353,7 +342,6 @@ export const RpcRequest = z.discriminatedUnion("method", [
   request("recall", RpcRecallParams),
   request("report_outcome", RpcReportOutcomeParams),
   request("projection", RpcProjectionParams),
-  request("graph.envelope", z.strictObject({ seed_ids: z.array(z.uuidv7()).min(1).max(128), T: counter.optional() })),
   request("embedding.recover", RpcEmbeddingRecoverParams),
   request("embedding.status", RpcEmbeddingStatusParams),
   request("embedding.requeue", RpcEmbeddingRequeueParams),
@@ -534,10 +522,6 @@ export const RpcSuccessResponse = z.discriminatedUnion("method", [
   success("spaces.list", RpcSpacesListResult),
   success("spaces.rebuild", RpcEpisodeRebuildResult),
   success("replies.rebuild", RpcEpisodeRebuildResult),
-  success("graph.envelope", z.strictObject({ nodes: z.array(z.uuidv7()).max(2000), arcs: z.array(ConductingArcRow).max(20000),
-    probes: z.array(ConductingArcProbeResult).max(128), truncated: z.boolean(),
-    pin: z.strictObject({ policy_revision: counter, generation_id: z.uuidv7(), coverage_revision: counter, covered_ingest_seq: counter, T: counter }),
-    overflow: z.strictObject({ nodes: counter, arcs: counter, saturated_sources: counter.max(128) }) })),
   success("recall", RpcRecallResult),
   success("report_outcome", RpcReportOutcomeResult),
   success("projection", RpcProjectionResult),

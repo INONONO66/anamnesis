@@ -1,7 +1,6 @@
 import { LINK_LATTICE, SCHEMA_LABELS, TIME_BEARING, type Celestial, type KnownSchema, type LinkRole } from "@anamnesis/protocol";
 
 const LINK_ROLES = Object.keys(LINK_LATTICE) as LinkRole[];
-export const CONDUCTING_ROLES = ["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "HAS_MEMBER", "DERIVED_FROM"] as const;
 
 export const SCHEMA_STATEMENTS = [
   // D60: remove obsolete schema objects from existing stores without rewriting data.
@@ -12,6 +11,11 @@ export const SCHEMA_STATEMENTS = [
   `DROP CONSTRAINT adjudication_review_id IF EXISTS`,
   `DROP CONSTRAINT adjudication_review_proposal IF EXISTS`,
   `DROP CONSTRAINT adjudication_consumption_id IF EXISTS`,
+  // D63: ConductingArc and PPR are gone; their schema objects are dropped and Store.init deletes the rows.
+  `DROP CONSTRAINT conducting_arc_source_link IF EXISTS`,
+  `DROP CONSTRAINT conducting_arc_coverage IF EXISTS`,
+  `DROP INDEX conducting_arc_link IF EXISTS`,
+  `DROP CONSTRAINT conducting_generation_partition IF EXISTS`,
   `CREATE CONSTRAINT identity_account_key IF NOT EXISTS FOR (a:Account) REQUIRE a.key IS UNIQUE`,
   `CREATE CONSTRAINT identity_account_session IF NOT EXISTS FOR (s:AccountSession) REQUIRE (s.account_key, s.session_key) IS UNIQUE`,
   `CREATE INDEX identity_account_session_account IF NOT EXISTS FOR (s:AccountSession) ON (s.account_key)`,
@@ -38,13 +42,8 @@ export const SCHEMA_STATEMENTS = [
   `CREATE CONSTRAINT hit_idem_key IF NOT EXISTS FOR (h:Hit) REQUIRE h.idem_key IS UNIQUE`,
   `CREATE CONSTRAINT hit_cache_episode IF NOT EXISTS FOR (c:HitCache) REQUIRE c.episode_id IS UNIQUE`,
   `CREATE INDEX hit_replay IF NOT EXISTS FOR (h:Hit) ON (h.episode_id, h.t, h.id)`,
-  `CREATE CONSTRAINT conducting_arc_source_link IF NOT EXISTS FOR (a:ConductingArc) REQUIRE (a.source_id, a.link_id) IS UNIQUE`,
-  `CREATE CONSTRAINT graph_next_episode_id IF NOT EXISTS FOR ()-[l:NEXT_EPISODE]-() REQUIRE l.id IS UNIQUE`,
-  ...CONDUCTING_ROLES.filter(role => role !== "NEXT_EPISODE").map(role =>
+  ...["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "HAS_MEMBER", "DERIVED_FROM"].map(role =>
     `CREATE CONSTRAINT graph_${role.toLowerCase()}_id IF NOT EXISTS FOR ()-[l:${role}]-() REQUIRE l.id IS UNIQUE`),
-  `CREATE CONSTRAINT conducting_arc_coverage IF NOT EXISTS FOR (c:ConductingArcCoverage) REQUIRE (c.stream,c.generation) IS UNIQUE`,
-  `CREATE INDEX conducting_arc_link IF NOT EXISTS FOR (a:ConductingArc) ON (a.link_id)`,
-  `CREATE CONSTRAINT conducting_generation_partition IF NOT EXISTS FOR (g:Generation) REQUIRE (g.stream,g.generation) IS UNIQUE`,
 
   `CREATE CONSTRAINT element_id IF NOT EXISTS
    FOR (e:Element) REQUIRE e.id IS UNIQUE`,

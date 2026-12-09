@@ -4,15 +4,19 @@ import { AdvanceExtractionCoverage, SelectExtractionGeneration, ExtractionSelect
 import { ExtractionPipeline, ExtractionAuditError } from "@anamnesis/protocol";
 import { z } from "zod";
 import { embeddingProfileId } from "../embedding.ts";
-import { GraphAccessError } from "./conducting.ts";
 import { receiptTime } from "./receipts.ts";
 import { type InstallationContext, type PolicyState, requireInstallation } from "./policy.ts";
 import type { StoreCore } from "./core.ts";
 import { extractionEntryOmission, type MaterializationStore } from "./materialization-store.ts";
 import type { ExtractionJournalEntry } from "./extraction-journal.ts";
 import type { ExtractionStore } from "./extraction-store.ts";
-import type { ConductingStore } from "./conducting-store.ts";
 import { GenerationReadinessError } from "./extraction-store.ts";
+
+/** A cutover refuses when the access indexes it relies on are not online. */
+class GraphAccessError extends Error {
+  readonly code = "ordered_probe_unavailable";
+  constructor() { super("ordered_probe_unavailable"); this.name = "GraphAccessError"; }
+}
 
 /** An advance must start at the cursor the caller saw and move forward by at most 256. */
 function checkCoverageAdvance(request: AdvanceExtractionCoverage, covered: number): void {
@@ -40,9 +44,9 @@ type CoveredSource = Neo4jRecord<{ id: string; seq: number }>;
  * nonexistent generation-scoped derived indexes or an ordered query plan. */
 async function checkAccessIndexesTx(tx: ManagedTransaction): Promise<void> {
   const indexes = await tx.run(`SHOW INDEXES YIELD name,state WHERE name IN $names RETURN name,state`, {
-    names: ["conducting_arc_source_link", "conducting_arc_coverage", "extraction_coverage_key", "extraction_generation_id", "meta_key", "fact_generation_id", "entity_generation_key", "entity_witness"],
+    names: ["extraction_coverage_key", "extraction_generation_id", "meta_key", "fact_generation_id", "entity_generation_key", "entity_witness"],
   });
-  if (indexes.records.length !== 8 || indexes.records.some(index => index.get("state") !== "ONLINE")) throw new GraphAccessError("ordered_probe_unavailable");
+  if (indexes.records.length !== 6 || indexes.records.some(index => index.get("state") !== "ONLINE")) throw new GraphAccessError();
 }
 
 /** Every DERIVED_FROM link of the generation names its Fact, source and link id, within the bounded view. */
@@ -72,7 +76,7 @@ async function embeddingCoverageBadTx(tx: ManagedTransaction, profileId: string,
 }
 
 export class ActivationStore {
-  constructor(private readonly core: StoreCore, private readonly materialization: MaterializationStore, private readonly extraction: ExtractionStore, private readonly conducting: ConductingStore) {}
+  constructor(private readonly core: StoreCore, private readonly materialization: MaterializationStore, private readonly extraction: ExtractionStore) {}
 
   async readExtractionPipeline(id: string, context: InstallationContext): Promise<ExtractionPipeline> {
     const result = await this.core.extractionTx(context,async(tx,policy)=>{
@@ -184,15 +188,6 @@ export class ActivationStore {
       || values.some(value => value.covered_ingest_seq !== live || value.required_ingest_seq !== live)) throw new GenerationReadinessError("coverage_incomplete");
     return live;
   }
-  /** Conducting-arc coverage of the extraction stream must be complete and the retained snapshot clean. */
-  private async conductingReadyTx(tx: ManagedTransaction, generation: string): Promise<void> {
-    const conducting = await tx.run(`MATCH (m:Meta {key:'meta'})
-      MATCH (c:ConductingArcCoverage {stream:'extraction',generation:$id})
-      RETURN m.conducting_arc_ready AS ready,c.state AS state`, { id: generation });
-    if (conducting.records[0]?.get("ready") !== true || conducting.records[0]?.get("state") !== "COMPLETE") throw new GraphAccessError("degree_probe_unavailable");
-    const retained = await this.conducting.conductingSnapshotTx(tx, 10000);
-    if (retained.report.truncated || retained.report.issues.length) throw new GraphAccessError("degree_probe_unavailable");
-  }
   /** Every covered source carries materialization custody or an explicitly sealed omission, within the bounded custody view. */
   private async derivedCustodyBadTx(tx: ManagedTransaction, target: Generation, sources: CoveredSource[], maxDerived: number): Promise<boolean> {
     const facts = await tx.run(`MATCH (f:Fact {generation:$generation})
@@ -245,7 +240,6 @@ export class ActivationStore {
       const target = await this.core.extractionRecordTx(tx, "ExtractionGeneration", request.generation_id, Generation);
       if (target.state !== "catching_up" && target.state !== "active") throw new Error("generation_not_caught_up");
       const live = await this.coverageCompleteTx(tx, target);
-      await this.conductingReadyTx(tx, target.id);
       await checkAccessIndexesTx(tx);
       const causes = await this.activationCausesTx(tx, target, policy, live);
       if (causes.length) throw new GenerationReadinessError("activation_prerequisite_unavailable", causes);

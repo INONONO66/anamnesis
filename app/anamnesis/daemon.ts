@@ -241,9 +241,8 @@ export async function foreground(): Promise<void> {
           timing?.("dispatch_complete");
           const policyRevision = (request.method === "policy.set" || request.method === "policy.revoke")
             ? (result as { policy_revision: number }).policy_revision : request.method === "recall"
-              ? (result as { diagnostics: { policy_revision: number } }).diagnostics.policy_revision : request.method === "graph.envelope"
-                ? (result as { pin: { policy_revision: number } }).pin.policy_revision : null;
-          send(connection, { ...envelope(), policy_revision: policyRevision, id: request.id, method: request.method, result }, reservation, release, request.method === "recall" || request.method === "projection" || request.method === "graph.envelope" || request.method.startsWith("extraction.audit."), timing); sent = true;
+              ? (result as { diagnostics: { policy_revision: number } }).diagnostics.policy_revision : null;
+          send(connection, { ...envelope(), policy_revision: policyRevision, id: request.id, method: request.method, result }, reservation, release, request.method === "recall" || request.method === "projection" || request.method.startsWith("extraction.audit."), timing); sent = true;
         } catch (error) {
           timing?.("dispatch_failed");
           const failure = fault(error);
@@ -332,7 +331,6 @@ export async function foreground(): Promise<void> {
       case "recall": return runtime.recall(request.params, connection.context!);
       case "projection": return runtime.projection(request.params, connection.context!);
       case "report_outcome": return runtime.reportOutcome(request.params, connection.context!);
-      case "graph.envelope": return runtime.graphEnvelope(request.params as { seed_ids: string[]; T?: number }, connection.context!);
       case "policy.set":
         await cancelPublications();
         return runtime.setPolicy(request.params, connection.context!);

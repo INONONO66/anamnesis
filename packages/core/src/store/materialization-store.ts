@@ -79,7 +79,6 @@ export class MaterializationStore {
     return this.committedOperationTx(tx, await this.core.materializationState.byOccurrence(extractionBodyDigest([generation, source])));
   }
   /** Extraction writes only a mechanically validated new occurrence.
-   * mergeLinkTx creates physical links and their real conducting rows atomically.
    * Relation adjudication is separate; this body never invalidates another Fact. */
   private async writeValidatedFactTx(tx: ManagedTransaction, input: {
     validated: ValidatedSemanticClaim; resolution: SemanticResolution; source: MaterializationPass["source"];

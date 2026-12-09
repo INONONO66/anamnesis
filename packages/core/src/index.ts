@@ -21,8 +21,6 @@ export type { EngineOptions } from "./engine.ts";
 export { EpisodeJournal, journaledRemember } from "./journal.ts";
 export { ExtractionJournal, type ExtractionJournalEntry } from "./store/extraction-journal.ts";
 export { replayDynamics } from "./dynamics/state.ts";
-export { solvePpr, exportFixedCsr, solveFixedCsr } from "./dynamics/ppr.ts";
-export type { FixedCsr } from "./dynamics/ppr.ts";
 export type { DynamicsEvent } from "./dynamics/state.ts";
 export type { ReplayOptions } from "./journal.ts";
 export { type InstallationContext } from "./store/policy.ts";

@@ -37,7 +37,6 @@ test("pre-label Episodes gain labels and replies without changing originals or c
   await run("MATCH (e:Episode) WHERE e.id IN $ids REMOVE e.room,e.space", { ids: [parent.id, reply.id] });
   await run("MATCH (:Episode {id:$id})-[r:REPLIES_TO]->() DELETE r", { id: reply.id });
   const before = await original(reply.id), authority = await engine.store.authoritySnapshot(context);
-  const conduction = await engine.store.verifyConductingArcs();
   await engine.store.importRoomAssignments({ assignments: [{ source: "slack", room, space: "project:bori" }] });
 
   expect((await rebuild("labels")).updated).toBe(2);
@@ -47,7 +46,6 @@ test("pre-label Episodes gain labels and replies without changing originals or c
   expect((await engine.store.linksOf(reply.id, "REPLIES_TO")).map(link => [link.from, link.to])).toEqual([[reply.id, parent.id]]);
   expect(await original(reply.id)).toEqual(before);
   expect(await engine.store.authoritySnapshot(context)).toEqual(authority);
-  expect(await engine.store.verifyConductingArcs()).toEqual(conduction);
   expect(await engine.verify()).toEqual([]);
   expect(await rebuild("labels")).toMatchObject({ updated: 0 });
   expect(await rebuild("replies")).toMatchObject({ created: 0, removed: 0, missing: 0 });

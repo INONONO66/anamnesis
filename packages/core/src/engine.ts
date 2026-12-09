@@ -240,22 +240,6 @@ export class Engine {
     return this.store.claimWriterEpoch();
   }
 
-  async verifyConductingArcs(options: { maxItems?: number } = {}) {
-    return this.store.verifyConductingArcs(options);
-  }
-
-  async checkConductingArcs(options: { maxItems?: number } = {}) {
-    return this.store.checkConductingArcs(options);
-  }
-
-  async rebuildConductingArcs(options: { maxItems?: number } = {}) {
-    return this.store.rebuildConductingArcs(options);
-  }
-
-  async graphEnvelope(seedIds: string[], options: { T?: number; maxNodes?: number; maxArcs?: number }, context: InstallationContext) {
-    return this.store.graphEnvelope(seedIds, options, context);
-  }
-
   async recoverEmbedding(input: RpcEmbeddingRecoverParams, context: InstallationContext) {
     return this.store.recoverEmbedding(input, context);
   }

@@ -64,7 +64,7 @@ test("digest then full-content top-20 recall preserves the fence and includes ma
     await engine.setPolicy({ policy_id: uuidv7(), selector: { episode_id: sources[1]! }, scope: "content" }, context);
     const query = String(rows.records.find(row => row.get("id") === visible[0])!.get("content"));
     const full = await engine.recallHybrid({ query, limit: 20, budget: { unit: "utf8_bytes", limit: 65536 } }, context);
-    expect(full.results.some(item => item.kind === "Fact")).toBe(true); expect(full.diagnostics.ppr_used).toBe(true);
+    expect(full.results.some(item => item.kind === "Fact")).toBe(true);
     const allIds = new Set([...full.results, ...full.companions].map(item => item.id));
     expect(full.results.every(item => item.provenance.contrasts.every(id => allIds.has(id)))).toBe(true);
     expect(JSON.stringify(full).includes(hidden)).toBe(false);

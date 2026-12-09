@@ -71,7 +71,6 @@ async function exercise(embedding: boolean) {
   const result = await engine.recallHybrid({ query: "grounded claim 1", limit: 20, budget: { unit: "utf8_bytes", limit: 65536 } }, context);
   expect(result.results.some(item => item.kind === "Fact")).toBe(true);
   expect(result.diagnostics.pipeline).toBe("derived-hybrid-v1");
-  expect(result.diagnostics.ppr_used).toBe(true);
   if (embedding) expect(result.diagnostics.channels_used).toContain("vector");
   else expect(result.diagnostics.channels_used).not.toContain("vector");
   await engine.setPolicy({ policy_id: uuidv7(), selector: { episode_id: episodes[1] }, scope: "content" }, context);
