@@ -8,7 +8,7 @@ import type { StoreCore } from "./core.ts";
 
 /** Link roles whose physical rows the backup authority digests. Every non-DERIVED_FROM row keeps the historic
  * 'ConductingArc' label so snapshots stay byte-identical to backups taken before ConductingArc was removed (D63). */
-const PHYSICAL_ROLES = ["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "HAS_MEMBER", "DERIVED_FROM"] as const;
+const PHYSICAL_ROLES = ["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "DERIVED_FROM"] as const;
 
 export type AuthoritySnapshot = {
   members: { count: number; sha256: string };

@@ -243,7 +243,6 @@ describe.serial("Engine storage lifecycle", () => {
       "link_idem_mentions",
       "link_idem_relates_to",
       "link_idem_next_episode",
-      "link_idem_has_member",
       "link_idem_derived_from",
       "link_idem_invalidates",
       "link_idem_contrasts",

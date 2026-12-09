@@ -19,6 +19,9 @@ export const SCHEMA_STATEMENTS = [
   `DROP CONSTRAINT embedding_vector_key IF EXISTS`,
   `DROP INDEX embedding_vector_fact_profile IF EXISTS`,
   `DROP CONSTRAINT embedding_profile_id IF EXISTS`,
+  // D63: Community and HAS_MEMBER never had a writer.
+  `DROP CONSTRAINT link_idem_has_member IF EXISTS`,
+  `DROP CONSTRAINT graph_has_member_id IF EXISTS`,
   `CREATE CONSTRAINT identity_account_key IF NOT EXISTS FOR (a:Account) REQUIRE a.key IS UNIQUE`,
   `CREATE CONSTRAINT identity_account_session IF NOT EXISTS FOR (s:AccountSession) REQUIRE (s.account_key, s.session_key) IS UNIQUE`,
   `CREATE INDEX identity_account_session_account IF NOT EXISTS FOR (s:AccountSession) ON (s.account_key)`,
@@ -42,7 +45,7 @@ export const SCHEMA_STATEMENTS = [
   `CREATE CONSTRAINT hit_idem_key IF NOT EXISTS FOR (h:Hit) REQUIRE h.idem_key IS UNIQUE`,
   `CREATE CONSTRAINT hit_cache_episode IF NOT EXISTS FOR (c:HitCache) REQUIRE c.episode_id IS UNIQUE`,
   `CREATE INDEX hit_replay IF NOT EXISTS FOR (h:Hit) ON (h.episode_id, h.t, h.id)`,
-  ...["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "HAS_MEMBER", "DERIVED_FROM"].map(role =>
+  ...["NEXT_EPISODE", "MENTIONS", "RELATES_TO", "DERIVED_FROM"].map(role =>
     `CREATE CONSTRAINT graph_${role.toLowerCase()}_id IF NOT EXISTS FOR ()-[l:${role}]-() REQUIRE l.id IS UNIQUE`),
 
   `CREATE CONSTRAINT element_id IF NOT EXISTS

@@ -37,7 +37,7 @@ export const ElementSchemaId = z
   );
 export type ElementSchemaId = z.infer<typeof ElementSchemaId>;
 
-export const Celestial = z.enum(["Episode", "Entity", "Fact", "Community"]);
+export const Celestial = z.enum(["Episode", "Entity", "Fact"]);
 export type Celestial = z.infer<typeof Celestial>;
 
 /**
@@ -49,7 +49,6 @@ export const TIME_BEARING: Readonly<Record<Celestial, boolean>> = {
   Episode: true,
   Fact: true,
   Entity: false,
-  Community: false,
 };
 
 /** The only element schema identities the runtime writes or reads. */
@@ -58,9 +57,6 @@ export const SCHEMA_ID = Object.freeze({
   ORIGINAL_DOCUMENT: "anamnesis.original-document/1",
   ENTITY: "anamnesis.entity/1",
   CLAIM: "anamnesis.claim/1",
-  MAPPING: "anamnesis.mapping/1",
-  SYNTHESIS: "anamnesis.synthesis/1",
-  COMMUNITY: "anamnesis.community/1",
 } as const);
 export type SchemaId = (typeof SCHEMA_ID)[keyof typeof SCHEMA_ID];
 /** Episode-bearing schemas: the only ones a source may deliver directly. */
@@ -75,9 +71,6 @@ const SCHEMA_REGISTRY = {
   [SCHEMA_ID.ORIGINAL_DOCUMENT]: "Episode",
   [SCHEMA_ID.ENTITY]: "Entity",
   [SCHEMA_ID.CLAIM]: "Fact",
-  [SCHEMA_ID.MAPPING]: "Fact",
-  [SCHEMA_ID.SYNTHESIS]: "Fact",
-  [SCHEMA_ID.COMMUNITY]: "Community",
 } as const satisfies Record<SchemaId, Celestial>;
 
 export type KnownSchema = keyof typeof SCHEMA_REGISTRY;

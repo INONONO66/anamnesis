@@ -38,7 +38,6 @@ describe("MemoryElement", () => {
       "Episode",
       "Entity",
       "Fact",
-      "Community",
     ]);
     expect(ClaimSubKind.options).toEqual([
       "fact",
@@ -54,18 +53,12 @@ describe("MemoryElement", () => {
       "anamnesis.original-document/1",
       "anamnesis.entity/1",
       "anamnesis.claim/1",
-      "anamnesis.mapping/1",
-      "anamnesis.synthesis/1",
-      "anamnesis.community/1",
     ]);
     expect(SCHEMA_LABELS).toEqual({
       "anamnesis.original-message/1": "Episode",
       "anamnesis.original-document/1": "Episode",
       "anamnesis.entity/1": "Entity",
       "anamnesis.claim/1": "Fact",
-      "anamnesis.mapping/1": "Fact",
-      "anamnesis.synthesis/1": "Fact",
-      "anamnesis.community/1": "Community",
     });
   });
 
@@ -81,7 +74,6 @@ describe("MemoryElement", () => {
       Episode: true,
       Fact: true,
       Entity: false,
-      Community: false,
     });
     for (const schema of KNOWN_SCHEMAS) {
       const result = MemoryElement.safeParse({ ...withoutTime, schema });
@@ -99,10 +91,6 @@ describe("MemoryElement", () => {
         ...withoutTime,
         schema: "anamnesis.entity/1",
       }).time,
-    ).toBeUndefined();
-    expect(
-      MemoryElement.parse({ ...withoutTime, schema: "anamnesis.community/1" })
-        .time,
     ).toBeUndefined();
   });
 
@@ -245,7 +233,6 @@ describe("MemoryLink", () => {
       "RELATES_TO",
       "NEXT_EPISODE",
       "REPLIES_TO",
-      "HAS_MEMBER",
       "DERIVED_FROM",
       "INVALIDATES",
       "CONTRASTS",
@@ -255,7 +242,6 @@ describe("MemoryLink", () => {
       REPLIES_TO: { from: ["Episode"], to: ["Episode"] },
       MENTIONS: { from: ["Episode", "Fact"], to: ["Entity"] },
       RELATES_TO: { from: ["Fact", "Entity"], to: ["Fact", "Entity"] },
-      HAS_MEMBER: { from: ["Community"], to: ["Entity", "Fact"] },
       DERIVED_FROM: { from: ["Fact"], to: ["Episode", "Fact"] },
       INVALIDATES: {
         from: ["Fact", "Episode"],

@@ -39,7 +39,7 @@ async function setup(handler=async input=>output(input)) {
  return {root,engine,store:engine.store,query,g,source,original,create,run,requests,config,events,clock:v=>{now=v},async close(){await engine.close();await driver.close();const closed=once(server,'close');server.close();server.closeAllConnections();await closed;await rm(root,{recursive:true,force:true});assert.deepEqual(errors,[]);console.log(JSON.stringify({checkpoint:'fixture-cleanup',root,removed:true}));}};
 }
 const originals=f=>f.query('MATCH (e:Episode) RETURN properties(e) AS p ORDER BY e.id');
-const semantic=f=>f.query('MATCH (e:Fact|Entity|Community) RETURN count(e) AS count');
+const semantic=f=>f.query('MATCH (e:Fact|Entity) RETURN count(e) AS count');
 const audit=(checkpoint,value)=>console.log(JSON.stringify({checkpoint,...value}));
 const lease=(task)=>({task_id:task.id,expected_version:task.version,worker_id:'qa',lease_ms:30000});
 

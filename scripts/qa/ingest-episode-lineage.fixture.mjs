@@ -327,7 +327,7 @@ test('bounded lineage contract boundary, independent identities and unchanged le
     await assert.rejects(engine.store.semanticEpisode(invalidTimeRow.id, custody), { name: 'ZodError' });
     const counts = await query('MATCH (e:Episode) RETURN e.id AS id,e.episode_digest_version AS version,e.lineage_mode AS mode');
     assert.ok(counts.every(c => (typeof c.mode === 'string') === (c.version === 2)));
-    assert.deepEqual(await query('MATCH (n) WHERE n:Fact OR n:Entity OR n:Community OR n:Hit RETURN count(n) AS count'), [{ count: 0 }]);
+    assert.deepEqual(await query('MATCH (n) WHERE n:Fact OR n:Entity OR n:Hit RETURN count(n) AS count'), [{ count: 0 }]);
     assert.deepEqual(await engine.verify(), []);
     console.log(JSON.stringify({ checkpoint: 'core-expiry-source-custody-and-atomic-counts', counts, time: retained.time, semantic_writes: false }));
   } finally {
