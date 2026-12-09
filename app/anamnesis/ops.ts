@@ -14,7 +14,7 @@ import { applyAuthorityEnvironment, offlineBackup, offlineRestore } from "./offl
 import { spacesCommand } from "./spaces.ts";
 import { identityCommand } from "./identity.ts";
 
-const usage = "usage: anamnesis-ops up|down|backup <destination-dir>|restore <archive-dir>|extract|embed|embed-requeue [--limit N]|recall <query>|projection write <dir>|foreground|managed|status|verify|load <clean-dir> <source> <state-dir> [--concurrency N] [--limit N] [--room FILE]... [--dry-run]";
+const usage = "usage: anamnesis-ops up|down|backup <destination-dir>|restore <archive-dir>|extract|recall <query>|projection write <dir>|foreground|managed|status|verify|load <clean-dir> <source> <state-dir> [--concurrency N] [--limit N] [--room FILE]... [--dry-run]";
 const uuidv7 = () => { const value = randomUUID(); return `${value.slice(0, 14)}7${value.slice(15, 19)}8${value.slice(20)}`; };
 const fail = (code: string, exit = 1): never => { console.log(JSON.stringify({ error: code })); process.exit(exit); };
 
@@ -85,20 +85,6 @@ async function restore({ root, socket, extra }: Context): Promise<void> {
   try { await lstat(socket); } catch (error) { const code = errorCode(error); if (code === "ENOENT" || code === "ECONNREFUSED") { const result = await offlineRestore(root, extra[0]!); console.log(JSON.stringify({ state: "complete", operation_id: result.operation_id, manifest: { format: result.manifest.format, members: result.manifest.members.length }, container: result.container, uri: result.uri })); return; } throw error; }
   await withClient(root, async client => print(await client.request("restore", { operation_id: uuidv7(), archive: extra[0]! })));
 }
-async function embed({ root }: Context): Promise<void> {
-  let client: RpcClient;
-  try { client = await connectClient(root); }
-  catch { print({ embeddings: "disabled", drained: 0 }); return; }
-  try {
-    const status = await client.request("status", {});
-    print(status.capabilities.embeddings ? { embeddings: "enabled", drained: 0 } : { embeddings: "disabled", drained: 0 });
-  } finally { await client.close(); }
-}
-/** Quarantined Facts leave the embedding ledger and are rediscovered by the missing-vector scan; the daemon wakes its embedding lane on the call. */
-async function embedRequeue({ root, extra }: Context): Promise<void> {
-  const limit = extra.length ? Number(extra[1]) : 100;
-  await withClient(root, async client => print({ ...await client.request("embedding.requeue", { limit }), limit }));
-}
 async function extract({ root }: Context): Promise<void> {
   await withClient(root, async client => { const status = await client.request("status", {}); if (!status.capabilities.extraction) fail("extraction_provider_required", 2); console.log(JSON.stringify({ extraction: "ready" })); });
 }
@@ -149,8 +135,6 @@ const commands: Record<string, Command> = {
   backup: { arity: one, run: backup },
   restore: { arity: one, run: restore },
   extract: { arity: none, run: extract },
-  embed: { arity: none, run: embed },
-  "embed-requeue": { arity: extra => extra.length === 0 || (extra.length === 2 && extra[0] === "--limit" && Number.isInteger(Number(extra[1])) && Number(extra[1]) >= 1 && Number(extra[1]) <= 1000), run: embedRequeue },
   recall: { arity: one, run: ({ root, extra }) => withClient(root, async client => print(await client.request("recall", { query: extra[0]!, limit: 10 }))) },
   projection: { arity: extra => extra.length === 2 && extra[0] === "write", run: projection },
   status: { arity: none, run: ({ root }) => withClient(root, async client => print(await client.request("status", {}))) },

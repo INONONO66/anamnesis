@@ -48,7 +48,6 @@ export {
   RpcRecallParams, RpcRecallResult, RpcRecallItem, RpcRecallChannel,
   RpcReportOutcomeParams, RpcReportOutcomeResult,
   RpcProjectionParams, RpcProjectionResult,
-  RpcEmbeddingRecoverParams, RpcEmbeddingStatusParams, RpcEmbeddingAttempt,
   RpcHelloParams,
   RpcHitCacheParams,
   IdentityAccountRef, IdentityDirectoryEntry, RpcIdentityDirectoryParams, RpcIdentityCorrectParams, RpcIdentityRebuildParams,
@@ -75,5 +74,5 @@ export type { RpcEpisodeInput, RpcRememberParamsInput, RpcRequestInput } from ".
 export { MaterializationResult, FactRelationDecision, SemanticResolution } from "./materialization.ts";
 export type { MaterializationResult as MaterializationResultRecord, SemanticResolution as SemanticResolutionRecord } from "./materialization.ts";
 export { parseEpisodeLineage } from "./episode-lineage.ts";
-export { RpcPolicySetParams, RpcPolicyRevokeParams, RpcEmbeddingRequeueParams, RpcExtractionPacing, RpcWorkersStatus, RpcPolicyResult, RpcEmbeddingRequeueResult } from "./rpc.ts";
+export { RpcPolicySetParams, RpcPolicyRevokeParams, RpcExtractionPacing, RpcWorkersStatus, RpcPolicyResult } from "./rpc.ts";
 export { ReadExtractionCoverage, ExtractionSelection } from "./extraction.ts";

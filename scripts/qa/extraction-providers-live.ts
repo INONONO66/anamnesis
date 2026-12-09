@@ -2,11 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { loadProviderConfig } from "../../app/anamnesis/config.ts";
-import { OpenAiEmbeddingProvider } from "../../packages/core/src/openai-embedding-provider.ts";
 import { OpenAiChatExtractionProvider } from "../../packages/core/src/openai-extraction-provider.ts";
-import { EmbeddingError } from "../../packages/core/src/embedding.ts";
 import { ExtractionProviderError, validateSourceSpans } from "../../packages/core/src/extraction.ts";
 import { ExtractionModelOutput } from "../../packages/protocol/src/extraction.ts";
 
@@ -21,27 +18,6 @@ try {
   const config = await loadProviderConfig();
   assert.ok(config.llm.baseUrl, "ANAMNESIS_LLM_BASE_URL required");
   assert.ok(config.llm.apiKey, "ANAMNESIS_LLM_API_KEY_FILE required");
-  if (config.embedding) {
-    const profile = {
-      model: config.embedding.model,
-      // Probe-only identity, not a claim that the model alias pins server weights.
-      model_incarnation: createHash("sha256").update(`g1-live-probe:${config.embedding.model}`).digest("hex"),
-      dimensions: config.embedding.dimensions,
-      document_prefix: "", query_prefix: "", max_input_bytes: 65536,
-      norm: "unit_l2" as const, norm_tolerance: 0.01,
-    };
-    stage = "embedding";
-    const embedding = new OpenAiEmbeddingProvider({ ...config.embedding, profile, timeoutMs: 30000 });
-    const vector = await embedding.embed(text, "document");
-    const norm = Math.hypot(...vector);
-    assert.equal(vector.length, config.embedding.dimensions);
-    assert.ok(vector.every(Number.isFinite));
-    assert.ok(Math.abs(norm - 1) <= profile.norm_tolerance);
-    receipt.embedding = { dimensions: vector.length, l2_norm: norm };
-  } else {
-    receipt.embedding = "disabled";
-    console.log("embeddings:disabled");
-  }
   receipt.model = config.llm.model;
   receipt.dialect = config.llm.dialect;
   stage = "extraction";
@@ -85,7 +61,7 @@ try {
   }
   // Only raw model content is diagnostic evidence; never log credentials,
   // request headers, provider error messages, or the complete response envelope.
-  if (error instanceof ExtractionProviderError || error instanceof EmbeddingError) receipt.reason = error.reason;
+  if (error instanceof ExtractionProviderError) receipt.reason = error.reason;
   else if (error instanceof assert.AssertionError) receipt.reason = "assertion_failed";
   receipt.status = "failed";
   receipt.stage = stage;

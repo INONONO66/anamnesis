@@ -6,10 +6,8 @@ import { type SemanticSourceContext } from "@anamnesis/protocol";
 import { CreateModelTask, ModelTaskCAS, LeaseModelTask, SettleModelTask, CompleteExtractionAttempt, AdvanceExtractionCoverage, SelectExtractionGeneration, ExtractionSelection, ReadExtractionCoverage, ExtractionCoverageRead, FactRelationJudgement, type ExtractionFailureDetail } from "@anamnesis/protocol";
 import { ExtractionClaimContext, ExtractionPipeline, ExtractionDisposition, FactRelationContext } from "@anamnesis/protocol";
 import { z } from "zod";
-import { RpcEmbeddingRecoverParams, RpcEmbeddingAttempt, RpcEmbeddingRequeueParams, type RpcEmbeddingRequeueResult, RpcRecallParams, RpcRecallResult, type RpcProjectionParams, type RpcProjectionResult } from "@anamnesis/protocol";
-import { embeddingProfileId } from "./embedding.ts";
+import { RpcRecallParams, RpcRecallResult, type RpcProjectionParams, type RpcProjectionResult } from "@anamnesis/protocol";
 import { SCHEMA_STATEMENTS } from "./store/schema.ts";
-import { canonicalJson } from "./store/digest.ts";
 import type { HitCacheVerification, HitCacheRebuild, HitCache } from "./store/receipts.ts";
 import { type InstallationContext } from "./store/policy.ts";
 import { type ElementWriteOptions } from "./store/records.ts";
@@ -17,7 +15,6 @@ import { StoreCore, type StoreOptions } from "./store/core.ts";
 import { ReceiptStore } from "./store/receipt-store.ts";
 import { AuthorityStore, type AuthoritySnapshot } from "./store/authority-store.ts";
 import { ElementStore } from "./store/element-store.ts";
-import { EmbeddingStore, type EmbeddingDrain } from "./store/embedding-store.ts";
 import { ExtractionStore } from "./store/extraction-store.ts";
 import { MaterializationStore } from "./store/materialization-store.ts";
 import { RecallStore } from "./store/recall-store.ts";
@@ -42,7 +39,6 @@ export class Store {
   private readonly receipts: ReceiptStore;
   private readonly authority: AuthorityStore;
   private readonly elements: ElementStore;
-  private readonly embeddings: EmbeddingStore;
   private readonly extraction: ExtractionStore;
   private readonly materialization: MaterializationStore;
   private readonly recalls: RecallStore;
@@ -58,7 +54,6 @@ export class Store {
     this.authority = new AuthorityStore(this.core);
     this.episodeDerived = new EpisodeDerivedStore(this.core);
     this.elements = new ElementStore(this.core, this.receipts, this.episodeDerived);
-    this.embeddings = new EmbeddingStore(this.core);
     this.extraction = new ExtractionStore(this.core);
     this.materialization = new MaterializationStore(this.core, this.receipts, this.extraction, this.elements);
     this.recalls = new RecallStore(this.core, this.extraction, this.receipts);
@@ -104,25 +99,14 @@ export class Store {
     if (meta && (meta.version ?? 0) < 2) await this.refuseReceiptEraRows();
     for (const stmt of SCHEMA_STATEMENTS) await this.core.run(stmt);
 
-    if (this.core.embeddingProvider) {
-      const profile = this.core.embeddingProvider.profile, id = embeddingProfileId(profile);
-      await this.core.run(`MERGE (p:EmbeddingProfile {id:$id}) ON CREATE SET p.body=$body`, { id, body: canonicalJson(profile) });
-      // A pre-D56 store carries this schema under vec_episode_<id>; IF NOT EXISTS would then
-      // silently keep that name and recall would query a vec_fact_<id> that never exists.
-      // The index is derived from the retained EmbeddingVector rows, so dropping it loses nothing.
-      const legacy = await this.core.run<{ name: string; labels: string[]; properties: string[] }>(
-        `SHOW VECTOR INDEXES YIELD name, labelsOrTypes AS labels, properties RETURN name, labels, properties`);
-      for (const index of legacy) {
-        if (index.name === `vec_fact_${id}` || !index.labels.includes(`Embedding_${id}`) || !index.properties.includes("vector")) continue;
-        await this.core.run(`DROP INDEX \`${index.name.replaceAll("`", "``")}\` IF EXISTS`);
-      }
-      // Digest-derived identifiers only, never caller/model-name interpolation.
-      await this.core.run(`CREATE VECTOR INDEX vec_fact_${id} IF NOT EXISTS FOR (v:Embedding_${id}) ON (v.vector)
-        OPTIONS {indexConfig: {\`vector.dimensions\`: ${profile.dimensions}, \`vector.similarity_function\`: 'cosine'}}`);
-    }
+    // D63: no embeddings and no ConductingArc. Drop the per-profile vector indexes and delete the rows earlier versions
+    // left behind; both are no-ops once they are gone.
+    const vectorIndexes = await this.core.run<{ name: string }>(`SHOW VECTOR INDEXES YIELD name, labelsOrTypes AS labels
+      WHERE any(label IN labels WHERE label STARTS WITH 'Embedding_') RETURN name`);
+    for (const { name } of vectorIndexes) await this.core.run(`DROP INDEX \`${name.replaceAll("`", "``")}\` IF EXISTS`);
     await this.core.run(`CALL db.awaitIndexes(60)`);
-    // D63: ConductingArc rows and their coverage left by earlier versions; a no-op once they are gone.
-    await this.core.runBatched(`MATCH (n:ConductingArc|ConductingArcCoverage) CALL (n) { DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS`);
+    await this.core.runBatched(`MATCH (n:ConductingArc|ConductingArcCoverage|EmbeddingVector|EmbeddingProfile)
+      CALL (n) { DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS`);
     await this.core.withWriteTx(async (tx) => {
       const state = await tx.run<{ revision: number | null; format: string | null; events: number; legacy: number; elements: number; schema_version: number | null }>(
         `MERGE (m:Meta {key:'meta'}) ON CREATE SET m.ingest_seq=0
@@ -226,20 +210,6 @@ export class Store {
     return this.elements.getPayload(hash);
   }
 
-  /** Explicit operator retry; an unfinished operation is rediscovered from its missing vector. */
-  recoverEmbedding(input: RpcEmbeddingRecoverParams, context: InstallationContext): Promise<RpcEmbeddingAttempt> {
-    return this.embeddings.recoverEmbedding(input, context);
-  }
-
-  /** Remove quarantines so eligible Episodes are rediscovered by the vector scan. */
-  requeueQuarantinedEmbeddings(input: RpcEmbeddingRequeueParams, context: InstallationContext): Promise<RpcEmbeddingRequeueResult> {
-    return this.embeddings.requeueQuarantinedEmbeddings(input, context);
-  }
-
-  embeddingStatus(operationId: string, context: InstallationContext): Promise<RpcEmbeddingAttempt | { state: "unknown"; operation_id: string }> {
-    return this.embeddings.embeddingStatus(operationId, context);
-  }
-
   recall(input: z.input<typeof RpcRecallParams>, context: InstallationContext): Promise<RpcRecallResult> {
     return this.recalls.recall(input, context);
   }
@@ -255,29 +225,11 @@ export class Store {
     return this.elements.isValidAt(id, at);
   }
 
-  /** Drain missing vectors and due deferrals within a bounded batch. */
-  drainEmbeddingOutbox(limit?: number, context?: InstallationContext): Promise<EmbeddingDrain | { drained: 0; reason: "embeddings_disabled" }> {
-    return this.embeddings.drainEmbeddingOutbox(limit, context);
-  }
-
-  /** The outbox's next Facts without a provider call; null when embeddings are not configured. */
-  dueEmbeddings(limit?: number): Promise<string[] | null> {
-    return this.embeddings.dueEmbeddings(limit);
-  }
-
-  embedOutbox(ids: readonly string[], context?: InstallationContext): Promise<EmbeddingDrain> {
-    return this.embeddings.embedOutbox(ids, context);
-  }
-
   verify(): Promise<IntegrityIssue[]> {
     return this.integrity.verify();
   }
 
-  counts(): Promise<{
-    elements: number;
-    links: number;
-    pending: number;
-  }> {
+  counts(): Promise<{ elements: number; links: number }> {
     return this.integrity.counts();
   }
 

@@ -26,12 +26,9 @@ export async function foreground(): Promise<void> {
   const budget = new RpcByteBudget();
   let serial: Promise<void> = Promise.resolve();
   const requests: Array<() => Promise<void>> = [];
-  let running = false, started = false, recoveryReady = false, embeddingReady = false, extractionReady = false, identityReady = false, preferBackground = false, nextLane = 0;
+  let running = false, started = false, recoveryReady = false, extractionReady = false, identityReady = false, preferBackground = false, nextLane = 0;
   const identityDue = () => identityReady && requests.length === 0;
-  const backgroundReady = () => (recoveryReady || embeddingReady || extractionReady || identityDue()) && !stopping;
-  // Worker lanes start idle; an unconfigured lane is never woken, so it stays idle for the emitter.
-  let embeddingIdle = true, extractionIdle = true;
-  const reportIdle = () => { if (embeddingIdle && extractionIdle) logEvent("info", "workers_idle"); };
+  const backgroundReady = () => (recoveryReady || extractionReady || identityDue()) && !stopping;
   const lostOwnership = () => {
     ownershipLost = true; stopping = true;
     runtime!.stopBackground();
@@ -45,21 +42,6 @@ export async function foreground(): Promise<void> {
       if (fault(error).code === "ownership_lost") lostOwnership();
     }
   };
-  const embeddingTurn = async () => {
-    embeddingReady = false;
-    try {
-      daemonTiming?.({ layer: "daemon", event: "embedding_start" });
-      const outcome = await runtime!.embeddingTurn();
-      daemonTiming?.({ layer: "daemon", event: "embedding_complete" });
-      // A batch that ended mid-turn already re-armed the lane; never overwrite that wake or call it idle.
-      if (outcome === "more") embeddingReady = true;
-      // Busy -> nothing left. A stalled worker (storage gone) is not idle; recovery wakes it. "waiting": the batch's end wakes it.
-      if (outcome === "idle" && !embeddingReady) { embeddingIdle = true; reportIdle(); }
-    } catch (error) {
-      logError(error);
-      if (fault(error).code === "ownership_lost") lostOwnership();
-    }
-  };
   /** One extraction scheduler turn. "waiting" leaves pipelines in flight; their settlement wakes the lane again. */
   const extractionTurn = async () => {
     extractionReady = false;
@@ -69,7 +51,8 @@ export async function foreground(): Promise<void> {
       daemonTiming?.({ layer: "daemon", event: "extraction_complete" });
       // A pipeline that settled mid-turn already re-armed the lane; never overwrite that wake or call it idle.
       if (outcome === "more") extractionReady = true;
-      if (outcome === "idle" && !extractionReady) { extractionIdle = true; reportIdle(); }
+      // A stalled worker (storage gone) is not idle; recovery wakes it.
+      if (outcome === "idle" && !extractionReady) logEvent("info", "workers_idle");
     } catch (error) {
       logError(error);
       if (fault(error).code === "ownership_lost") lostOwnership();
@@ -82,7 +65,6 @@ export async function foreground(): Promise<void> {
   };
   const lanes = [
     { ready: () => recoveryReady, turn: recoveryTurn },
-    { ready: () => embeddingReady, turn: embeddingTurn },
     { ready: () => extractionReady, turn: extractionTurn },
     { ready: identityDue, turn: identityTurn },
   ];
@@ -275,7 +257,7 @@ export async function foreground(): Promise<void> {
   const server = createServer(accept("uds"));
   const tcpServer = listen ? createServer(accept("tcp")) : undefined;
   const listeners = tcpServer ? [server, tcpServer] : [server];
-  function maintenance(runtime: Runtime, connection: Connection, request: Extract<RpcRequest, { method: "object.begin" | "object.chunk" | "object.commit" | "extraction.audit.create" | "extraction.audit.run" | "extraction.audit.status" | "embedding.recover" | "embedding.status" | "embedding.requeue" | "backup" | "restore" | "backup.status" | "restore.status" | "hit-cache.verify" | "hit-cache.rebuild" | "spaces.import" | "spaces.list" | "spaces.rebuild" | "replies.rebuild" }>): unknown {
+  function maintenance(runtime: Runtime, connection: Connection, request: Extract<RpcRequest, { method: "object.begin" | "object.chunk" | "object.commit" | "extraction.audit.create" | "extraction.audit.run" | "extraction.audit.status" | "backup" | "restore" | "backup.status" | "restore.status" | "hit-cache.verify" | "hit-cache.rebuild" | "spaces.import" | "spaces.list" | "spaces.rebuild" | "replies.rebuild" }>): unknown {
     switch (request.method) {
       case "object.begin": return runtime.uploads.begin(connection, { hash: request.params.sha256, size: request.params.size, media_type: request.params.media_type });
       case "object.chunk": return runtime.uploads.chunk(connection, request.params.upload_id, request.params.seq, Buffer.from(request.params.bytes_b64, "base64"));
@@ -283,9 +265,6 @@ export async function foreground(): Promise<void> {
       case "extraction.audit.create": return runtime.createExtractionPipeline(request.params,connection.context!);
       case "extraction.audit.run": return runtime.runExtractionPipeline(request.params,connection.context!);
       case "extraction.audit.status": return runtime.extractionPipelineStatus(request.params.pipeline_id,connection.context!);
-      case "embedding.recover": return runtime.recoverEmbedding(request.params, connection.context!);
-      case "embedding.status": return runtime.embeddingStatus(request.params.operation_id, connection.context!);
-      case "embedding.requeue": return runtime.requeueQuarantinedEmbeddings(request.params, connection.context!);
       case "backup": return runtime.backup(connection.context!, request.params.destination, request.params.operation_id);
       case "restore": return runtime.restore(connection.context!, request.params.archive, request.params.operation_id);
       case "backup.status": return runtime.backupStatus(request.params.operation_id);
@@ -352,7 +331,7 @@ export async function foreground(): Promise<void> {
   }
   const stop = (): Promise<void> => shutdown ??= (async () => {
     stopping = true;
-    recoveryReady = false; embeddingReady = false; extractionReady = false; identityReady = false;
+    recoveryReady = false; extractionReady = false; identityReady = false;
     runtime?.stopBackground();
     const closed = Promise.all(listeners.map(listener => new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))));
     const deadline = setTimeout(() => {
@@ -381,8 +360,7 @@ export async function foreground(): Promise<void> {
   const signalStop = () => { void stop().catch(error => { logError(error); process.exitCode = 1; }); };
   try {
     runtime = await Runtime.create(installation, lane => {
-      if (lane === "embedding") { embeddingReady = true; embeddingIdle = false; }
-      else if (lane === "extraction") { extractionReady = true; extractionIdle = false; }
+      if (lane === "extraction") extractionReady = true;
       else if (lane === "identity") identityReady = true;
       else recoveryReady = true;
       kick();

@@ -6,7 +6,6 @@ import { normalizedRrf } from "../dynamics/ranking.ts";
 import { decayedUtility } from "../dynamics/state.ts";
 import { initialStability, retention } from "../dynamics/retention.ts";
 import { RpcRecallParams, RpcRecallResult, type RpcRecallItem } from "@anamnesis/protocol";
-import { EmbeddingError, embeddingProfileId, validateVector } from "../embedding.ts";
 import { countBudget } from "../dynamics/budget.ts";
 import { admittedBudget, packRecall, RecallError, renderContext, type RecallBundle } from "../recall.ts";
 import { tupleHash } from "./digest.ts";
@@ -104,9 +103,8 @@ async function windowTx(tx: ManagedTransaction, primary: RpcRecallItem, scope: R
   return optional;
 }
 
-/** BM25 and vector hits share source resolution and ranking in the selected generation. */
-async function derivedCandidatesTx(tx: ManagedTransaction, query: string, generation: string, scope: RecallScope, lists: RecallLists,
-  queryVector: number[] | null, profileId: string | null): Promise<Map<string, ElementNode>> {
+/** BM25 hits over the selected generation's Facts. */
+async function derivedCandidatesTx(tx: ManagedTransaction, query: string, generation: string, scope: RecallScope, lists: RecallLists): Promise<Map<string, ElementNode>> {
   const derivedNodes = new Map<string, ElementNode>(), q = luceneQuery(query);
   const channel = async (name: string, cypher: string, params: Record<string, unknown>) => {
     const rows = await tx.run<{ f: ElementNode }>(cypher, { ...scope, generation, ...params });
@@ -119,13 +117,6 @@ async function derivedCandidatesTx(tx: ManagedTransaction, query: string, genera
   if (q) await channel("bm25", `CALL db.index.fulltext.queryNodes('element_content',$q,{limit:256}) YIELD node,score
     WITH node AS f,score WHERE f:Fact AND f.generation=$generation AND ${FACT_IN_WINDOW} AND ${FACT_VALID}
     RETURN f ORDER BY score DESC,f.id ASC LIMIT 64`, { q });
-  // Non-Episode Elements have no revision_key; embedding pins their canonical digest instead.
-  if (queryVector && profileId) await channel("vector", `CALL db.index.vector.queryNodes($index,256,$vector) YIELD node,score
-    MATCH (f:Element:Fact {id:node.fact_id})
-    WHERE node.profile_id=$profile AND node.input_revision=coalesce(f.revision_key,f.digest)
-      AND node.input_digest=f.digest AND f.generation=$generation AND ${FACT_IN_WINDOW} AND ${FACT_VALID}
-    RETURN f ORDER BY score DESC,f.id ASC LIMIT 64`,
-    { index: `vec_fact_${profileId}`, vector: queryVector, profile: profileId });
   return derivedNodes;
 }
 
@@ -158,7 +149,7 @@ export class RecallStore {
     ranked: RpcRecallItem[], lists: RecallLists, now: number): Promise<Map<string, RpcRecallItem>> {
     const factItems = new Map<string, RpcRecallItem>();
     const factOnly = (name: string) => (lists[name] ?? []).filter(hit => derivedNodes.has(hit.id));
-    const factLists: RecallLists = { bm25: factOnly("bm25"), vector: factOnly("vector") };
+    const factLists: RecallLists = { bm25: factOnly("bm25") };
     const factItem = async (node: ElementNode): Promise<RpcRecallItem | null> => {
       const id = String(node.properties["id"]), cached = factItems.get(id);
       if (cached) return cached;
@@ -205,13 +196,6 @@ export class RecallStore {
     const now = receiptTime.parse(this.core.clock()), T = request.T ?? now, usageId = uuidv7();
     const from = request.time?.from, to = request.time?.to ?? T;
     if (to > T || (from !== undefined && from > to)) throw new RecallError("invalid_params");
-    const provider = this.core.embeddingProvider, profileId = provider ? embeddingProfileId(provider.profile) : null;
-    let queryVector: number[] | null = null;
-    let vectorReason: RpcRecallResult["diagnostics"]["vector_reason"] = provider ? "not_requested" : "not_configured";
-    if (provider && request.limit > 0 && budget.limit > 0) {
-      try { queryVector = validateVector(await provider.embed(request.query, "query"), provider.profile); vectorReason = "available"; }
-      catch (error) { if (!(error instanceof EmbeddingError)) throw error; vectorReason = error.reason; }
-    }
     return this.core.withWriteTx(async tx => {
       const policy = await this.core.receiptLockTx(tx);
       const selection = await this.extraction.extractionSelectionTx(tx);
@@ -224,7 +208,7 @@ export class RecallStore {
       const { lists, nodes } = serving ? await episodeChannelsTx(tx, scope, request) : { lists: {}, nodes: new Map<string, ElementNode>() };
       const ranked = await rankedEpisodesTx(tx, nodes, lists, now);
       const derivedNodes = selection.generation_id && serving
-        ? await derivedCandidatesTx(tx, request.query, selection.generation_id, scope, lists, queryVector, profileId) : new Map<string, ElementNode>();
+        ? await derivedCandidatesTx(tx, request.query, selection.generation_id, scope, lists) : new Map<string, ElementNode>();
       // Derived serving is strictly generation-selected and policy-authorized.
       // Every source Episode is rechecked for primaries AND their mandatory peers.
       const factItems = selection.generation_id && serving
@@ -243,8 +227,7 @@ export class RecallStore {
         usage_id: usageId, results: [], companions: [], entities: [], context_text: "", used_budget: 0,
         budget, renderer: "canonical-jsonl-v1", diagnostics: { pipeline: "derived-hybrid-v1", now, T,
           policy_revision: policy.policy_revision, channels_used: Object.keys(lists).filter(name => lists[name]!.length > 0) as RpcRecallResult["diagnostics"]["channels_used"],
-          vector_reason: vectorReason, embedding_profile_id: profileId, candidate_count: candidates.length, skipped_bundles: 0,
-          identity_mode: "exact_episode_id" },
+          candidate_count: candidates.length, skipped_bundles: 0, identity_mode: "exact_episode_id" },
       }, request.limit, this.core.tokenizers);
       // Chronological order re-presents the relevance selection by time_utc then id; ranks follow the presentation.
       const chronological = request.order === "chronological" ? [...packed.results].sort((a, b) => {

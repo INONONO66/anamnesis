@@ -1,40 +1,34 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import neo4j from "neo4j-driver";
 import { v7 as uuidv7 } from "uuid";
 import { canonicalExtractionBody, extractionBodyDigest, type Generation, type RpcRecallResult } from "@anamnesis/protocol";
 import { Engine } from "./engine.ts";
-import { EmbeddingProfile, type EmbeddingProvider } from "./embedding.ts";
 import type { ExtractionProviderInput } from "./extraction.ts";
 import { renderContext } from "./recall.ts";
 
 const uri = process.env.ANAMNESIS_TEST_NEO4J_URI, password = process.env.ANAMNESIS_TEST_NEO4J_PASSWORD;
 if (!uri || !password) throw new Error("owned Neo4j runner required");
 const context = { principal: "installation", client_binding: uuidv7() } as const;
-const now = Date.UTC(2030, 0, 1), query = "windowvectorprobe";
-const content = "The operator prefers violet themes.";
+// The query word appears only in the normalized Fact, never in its source Episode, so BM25 finds the Fact alone.
+const now = Date.UTC(2030, 0, 1), query = "preference";
+const content = "The operator prefers violet themes.", claim = "Operator theme preference is violet.";
 const root = await mkdtemp(join(tmpdir(), "anamnesis-recall-window-"));
-const provider: EmbeddingProvider = {
-  profile: EmbeddingProfile.parse({ model: "recall-window-fixture", model_incarnation: "d".repeat(64), dimensions: 2,
-    document_prefix: "", query_prefix: "", max_input_bytes: 8192, norm: "unit_l2", norm_tolerance: 0.001 }),
-  async embed() { return [1, 0]; },
-};
 const extractionProvider = {
   model: "recall-window-claim-fixture", modelIncarnation: extractionBodyDigest("recall-window-claim-fixture"),
   async extract(input: ExtractionProviderInput) {
     if (input.task === "claim") return { task: "claim", language: "en", modality: "text",
-      claims: [{ text: content, confidence: 0.7, evidence: { start: 0, end: Buffer.byteLength(content), text: content } }] };
+      claims: [{ text: claim, confidence: 0.7, evidence: { start: 0, end: Buffer.byteLength(content), text: content } }] };
     if (input.task !== "judge_claims" || !input.claim_context) throw new Error(`unexpected task ${input.task}`);
     return { task: "judge_claims", language: "en", modality: "text", claim_body_digest: input.claim_context.body_digest,
       decisions: input.claim_context.claims.map((claim, claim_index) => ({ claim_index, disposition: "retain", evidence: claim.evidence })) };
   },
 };
 
-const engine = new Engine({ uri, password, objectsRoot: root, embeddingProvider: provider, extractionProvider,
-  clock: () => now });
+const engine = new Engine({ uri, password, objectsRoot: root, extractionProvider, clock: () => now });
 const admin = neo4j.driver(uri, neo4j.auth.basic("neo4j", password), { disableLosslessIntegers: true });
 const generation: Generation = { id: uuidv7(), stream: "extraction", incarnation: extractionProvider.modelIncarnation,
   state: "catching_up", covered_ingest_seq: 0, created_at: now, updated_at: now };
@@ -68,7 +62,6 @@ beforeAll(async () => {
   }
   const sourceId = episodes[2]; assert(sourceId);
   factId = await admitFact(sourceId);
-  expect(await engine.drainEmbeddingOutbox()).toEqual({ drained: 1, quarantined: 0, deferred: 0, deferral_reason: null });
   // Serving selection is fixture state; this test does not bypass or exercise the activation coverage gate.
   await admin.executeQuery(`MATCH (g:ExtractionGeneration {id:$id}),(s:Meta {key:'extraction_selector'})
     SET g.state='active',g.body=$body,s.generation_id=$id,s.selector_version=1`,
@@ -84,7 +77,7 @@ function recalledFact(result: RpcRecallResult) {
 function expectWindow(result: RpcRecallResult, before: string[], after: string[]) {
   const fact = recalledFact(result);
   expect(fact.sources).toEqual([episodeId(3)]);
-  expect(fact.channels).toContain("vector");
+  expect(fact.channels).toEqual(["bm25"]);
   expect(fact.window).toEqual({ source: episodeId(3), before, after });
   expect(result.companions.map(item => item.id).sort()).toEqual([...before, ...after].sort());
   for (const item of result.companions) {
@@ -99,20 +92,10 @@ test("default Fact recall delivers two same-session Episodes before and after it
   const result = await engine.recallHybrid({ query }, context);
 
   expect(result.results).toHaveLength(1);
-  expect(result.diagnostics).toMatchObject({ pipeline: "derived-hybrid-v1", channels_used: ["vector"] });
+  expect(result.diagnostics).toMatchObject({ pipeline: "derived-hybrid-v1", channels_used: ["bm25"] });
   expectWindow(result, [episodeId(2), episodeId(1)], [episodeId(4), episodeId(5)]);
   const usage = (await admin.executeQuery("MATCH (u:Usage {usage_id:$id}) RETURN u.selection AS selection", { id: result.usage_id })).records[0]!;
   expect(JSON.parse(usage.get("selection"))).toEqual(result.results.map(({ id, sources }) => ({ id, sources })));
-  // D56: the served Fact owns the vector; no Episode is embedded and no vector names an Episode.
-  const count = async (cypher: string, params: Record<string, string> = {}) =>
-    (await admin.executeQuery(cypher, params)).records[0]?.get("n") as number;
-  const cypher = {
-    fact_vectors: await count("MATCH (v:EmbeddingVector {fact_id:$id}) RETURN count(v) AS n", { id: result.results[0]!.id }),
-    episode_vectors: await count("MATCH (:Episode)--(v:EmbeddingVector) RETURN count(v) AS n"),
-    episode_keyed_vectors: await count("MATCH (v:EmbeddingVector) WHERE v.episode_id IS NOT NULL RETURN count(v) AS n"),
-  };
-  expect(cypher).toEqual({ fact_vectors: 1, episode_vectors: 0, episode_keyed_vectors: 0 });
-  if (process.env.ANAMNESIS_G4_EVIDENCE) await writeFile(process.env.ANAMNESIS_G4_EVIDENCE, JSON.stringify({ cypher, result }, null, 2) + "\n");
 }, 120000);
 
 test("window one delivers only the closest Episode on each side", async () => {
@@ -142,23 +125,23 @@ test("window zero keeps the Fact source attribution without window companions", 
   expectWindow(result, [], []);
 }, 120000);
 
-test("a Fact found by BM25 and vector reports both lists", async () => {
+test("a query matching both a Fact and its source serves the source Episode without a window", async () => {
   const result = await engine.recallHybrid({ query: "violet", window: 0 }, context);
 
-  expect(recalledFact(result).channels).toEqual(["bm25", "vector"]);
+  expect(recalledFact(result).channels).toEqual(["bm25"]);
   const source = result.results.find(item => item.id === episodes[2]);
   expect(source?.kind).toBe("Episode");
   expect(source).not.toHaveProperty("window");
 }, 120000);
 
-test("Fact vectors are not searched without a selected extraction generation", async () => {
+test("Facts are not searched without a selected extraction generation", async () => {
   await admin.executeQuery("MATCH (s:Meta {key:'extraction_selector'}) SET s.generation_id=null");
   try {
     const result = await engine.recallHybrid({ query }, context);
 
     expect(result.results).toEqual([]);
     expect(result.companions).toEqual([]);
-    expect(result.diagnostics.channels_used).not.toContain("vector");
+    expect(result.diagnostics.channels_used).toEqual([]);
   } finally {
     await admin.executeQuery("MATCH (s:Meta {key:'extraction_selector'}) SET s.generation_id=$id", { id: generation.id });
   }

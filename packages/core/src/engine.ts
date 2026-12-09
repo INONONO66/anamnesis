@@ -22,11 +22,10 @@ import {
   type InstallationContext,
 } from "./store.ts";
 
-import { EmbeddingConfig, HttpEmbeddingProvider } from "./embedding.ts";
 import { ExtractionProviderConfig, HttpExtractionProvider, ExtractionProviderError, extractionInputBytes, splitExtractionWindow, validateModelOutput, validateSourceSpans, type ExtractionProvider, type ExtractionProviderInput } from "./extraction.ts";
 import { ExtractionModelOutput, LeaseModelTask, ModelTaskCAS, type CreateModelTask, type CompleteExtractionAttempt, type SelectExtractionGeneration, type ReadExtractionCoverage } from "@anamnesis/protocol";
 import { CreateExtractionPipeline, RunExtractionPipeline, ExtractionAuditError } from "@anamnesis/protocol";
-import type { RpcReportOutcomeParams, RpcEmbeddingRecoverParams, RpcEmbeddingRequeueParams } from "@anamnesis/protocol";
+import type { RpcReportOutcomeParams } from "@anamnesis/protocol";
 import type { RpcPolicySetParams, RpcPolicyRevokeParams, RpcPolicyResult } from "@anamnesis/protocol";
 
 export const RememberInput = z
@@ -67,11 +66,9 @@ function requiredPassword(): string {
 }
 
 export function envConfig(): StoreOptions & Pick<EngineOptions, "extractionProvider"> {
-  const embedding = process.env["ANAMNESIS_EMBEDDING_CONFIG"];
   const extraction = process.env["ANAMNESIS_EXTRACTION_CONFIG"];
   return {
     ...(extraction ? { extractionProvider: new HttpExtractionProvider(ExtractionProviderConfig.parse(JSON.parse(extraction))) } : {}),
-    ...(embedding ? { embeddingProvider: new HttpEmbeddingProvider(EmbeddingConfig.parse(JSON.parse(embedding))) } : {}),
     ...(process.env["ANAMNESIS_RECALL_DEFAULT_BYTES"] === undefined ? {} : { recallDefaultBytes: Number(process.env["ANAMNESIS_RECALL_DEFAULT_BYTES"]) }),
     uri: process.env["ANAMNESIS_NEO4J_URI"] ?? "bolt://127.0.0.1:7687",
     user: process.env["ANAMNESIS_NEO4J_USER"] ?? "neo4j",
@@ -240,30 +237,6 @@ export class Engine {
     return this.store.claimWriterEpoch();
   }
 
-  async recoverEmbedding(input: RpcEmbeddingRecoverParams, context: InstallationContext) {
-    return this.store.recoverEmbedding(input, context);
-  }
-
-  async drainEmbeddingOutbox(limit = 100) {
-    return this.store.drainEmbeddingOutbox(limit);
-  }
-
-  async dueEmbeddings(limit = 100) {
-    return this.store.dueEmbeddings(limit);
-  }
-
-  async embedOutbox(ids: readonly string[]) {
-    return this.store.embedOutbox(ids);
-  }
-
-  async requeueQuarantinedEmbeddings(input: RpcEmbeddingRequeueParams, context: InstallationContext) {
-    return this.store.requeueQuarantinedEmbeddings(input, context);
-  }
-
-  async embeddingStatus(operationId: string, context: InstallationContext) {
-    return this.store.embeddingStatus(operationId, context);
-  }
-
   async recallHybrid(input: z.input<typeof import("@anamnesis/protocol").RpcRecallParams>, context: InstallationContext) {
     return this.store.recall(input, context);
   }
@@ -329,13 +302,8 @@ export class Engine {
     return this.store.verify();
   }
 
-  async status(): Promise<{
-    elements: number;
-    links: number;
-    pendingOutbox: number;
-  }> {
-    const c = await this.store.counts();
-    return { elements: c.elements, links: c.links, pendingOutbox: c.pending };
+  async status(): Promise<{ elements: number; links: number }> {
+    return this.store.counts();
   }
 
   async close(): Promise<void> {

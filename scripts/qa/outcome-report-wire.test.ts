@@ -13,24 +13,18 @@ import { v7 as uuidv7 } from "uuid";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = process.env["ANAMNESIS_G7_SURFACE_OUT"]
   ?? "/Users/ino/Develop/anamnesis/.omo/evidence/ulw/01a11b8c-9f0b-71f3-ac0c-cb1048614a4e/G002-g7-reinforcement-commit-commit-moves/surface";
-const profile = { model: "g7-wiring-fixture-v1", model_incarnation: "a".repeat(64), dimensions: 3,
-  document_prefix: "document: ", query_prefix: "query: ", max_input_bytes: 65536, norm: "unit_l2", norm_tolerance: 0.001 };
 const extraction = { model: "g7-extraction-fixture", model_incarnation: "b".repeat(64) };
 type Item = { id: string; kind: string; mass: number };
 type Recall = { usage_id: string | null; results: Item[]; companions: Item[] };
 type Client = { request(method: string, params: unknown): Promise<any>; close(): Promise<void> };
 
-/** Deterministic local provider: one whole-text claim per Episode, every claim retained, a fixed vector per input. */
+/** Deterministic local provider: one whole-text claim per Episode, every claim retained. */
 function providerServer(): { server: Server; sockets: Set<Socket> } {
   const sockets = new Set<Socket>();
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
     const request = JSON.parse(Buffer.concat(chunks).toString());
     res.setHeader("content-type", "application/json");
-    if (!request.task) {
-      res.end(JSON.stringify({ ...profile, data: [{ index: 0, embedding: String(request.input).startsWith("query: ") ? [1, 0, 0] : [0, 1, 0] }] }));
-      return;
-    }
     const claims = (text: string) => [{ text, evidence: { start: 0, end: Buffer.byteLength(text), text }, confidence: 0.9,
       entities: [{ mention: text.split(/\s/)[0], normalized_name: text.split(/\s/)[0], entity_kind: "person" }] }];
     const output = request.task === "claim_window"
@@ -56,12 +50,11 @@ test("report_outcome reinforces selected Episodes on the real daemon over UDS", 
   const listening = once(server, "listening", { signal: AbortSignal.timeout(5000) }); server.listen(0, "127.0.0.1"); await listening;
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("provider address");
-  const endpoint = `http://127.0.0.1:${address.port}/v1/embeddings`;
+  const endpoint = `http://127.0.0.1:${address.port}/v1/extraction`;
   const driver = neo4j.driver(uri, neo4j.auth.basic("neo4j", password), { disableLosslessIntegers: true });
   const query = async (cypher: string, params: Record<string, unknown> = {}) => (await driver.executeQuery(cypher, params)).records.map(row => row.toObject());
   const child = spawn("node", ["dist/anamnesis-daemon.mjs"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env,
     ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: token, ANAMNESIS_NEO4J_URI: uri, ANAMNESIS_NEO4J_PASSWORD: password,
-    ANAMNESIS_EMBEDDING_CONFIG: JSON.stringify({ endpoint, profile, timeout_ms: 5000 }),
     ANAMNESIS_EXTRACTION_CONFIG: JSON.stringify({ endpoint, ...extraction, timeout_ms: 5000 }) } });
   const exited = once(child, "exit");
   child.stderr.on("data", chunk => process.stderr.write(chunk));

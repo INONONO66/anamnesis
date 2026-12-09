@@ -37,12 +37,6 @@ test('up without extraction configuration fails closed', { timeout: 15000 }, asy
   await assert.rejects(stat(join(root, 'anamnesis.sock')), { code: 'ENOENT' });
 });
 
-test('embed without a provider is a successful no-op', { timeout: 15000 }, async t => {
-  const result = await cli(['embed'], environment(await rootFor(t)));
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { embeddings: 'disabled', drained: 0 });
-});
-
 test('backup refuses a live unfenced owner', { timeout: 15000 }, async t => {
   const root = await rootFor(t);
   await mkdir(join(root, 'owner'), { mode: 0o700 });

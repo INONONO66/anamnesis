@@ -44,12 +44,8 @@ const scenarioFiles = {
     "./packages/core/src/legacy-integrity.test.ts",
     "./packages/core/src/storage-contract.test.ts",
   ],
-  "fact-embedding-recovery": [
-    "./packages/core/src/embedding-recall.test.ts",
-    "./scripts/qa/embedding-recall-runtime.test.ts",
-  ],
   "exact-budget": [
-    "./packages/core/src/embedding-recall.test.ts",
+    "./packages/core/src/recall-budget.test.ts",
     "./scripts/qa/recall-tokenizer-runtime.test.ts",
   ],
   "receipt-policy-transaction": [

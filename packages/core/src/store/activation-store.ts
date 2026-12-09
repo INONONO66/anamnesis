@@ -3,7 +3,6 @@ import { ExtractionAttempt, Generation, ModelTask, Coverage } from "@anamnesis/p
 import { AdvanceExtractionCoverage, SelectExtractionGeneration, ExtractionSelection, ReadExtractionCoverage, ExtractionCoverageRead, canonicalExtractionBody, extractionBodyDigest } from "@anamnesis/protocol";
 import { ExtractionPipeline, ExtractionAuditError } from "@anamnesis/protocol";
 import { z } from "zod";
-import { embeddingProfileId } from "../embedding.ts";
 import { receiptTime } from "./receipts.ts";
 import { type InstallationContext, type PolicyState, requireInstallation } from "./policy.ts";
 import type { StoreCore } from "./core.ts";
@@ -64,15 +63,6 @@ async function entityWitnessesBadTx(tx: ManagedTransaction, generation: string, 
     USING INDEX w:Entity(witness_generation,witness_policy_revision) WHERE w.id=entity
     RETURN entity,count(w) AS witnesses`, { generation, policy: neo4j.int(policyRevision), limit: neo4j.int(maxDerived + 1) });
   return entities.records.length > maxDerived || entities.records.some(row => row.get("witnesses") !== 1);
-}
-
-/** The selected embedding profile must be the only configured one and must cover every Fact of the generation. */
-async function embeddingCoverageBadTx(tx: ManagedTransaction, profileId: string, generation: string): Promise<boolean> {
-  const configured = await tx.run(`MATCH (p:EmbeddingProfile) RETURN p.id AS id`);
-  const missing = await tx.run(`MATCH (f:Fact {generation:$generation})
-    WHERE NOT EXISTS { MATCH (:EmbeddingVector {fact_id:f.id,profile_id:$profile}) }
-    RETURN f.id AS id LIMIT 1`, { generation, profile: profileId });
-  return configured.records.length !== 1 || configured.records[0]?.get("id") !== profileId || missing.records.length > 0;
 }
 
 export class ActivationStore {
@@ -211,8 +201,7 @@ export class ActivationStore {
    * materialization custody. Audit success without an accepted proposal and
    * consumption remains insufficient. Every source in the covered prefix
    * must have materialization custody or an explicitly sealed omission, every
-   * derived link and entity witness must be in order, and the selected
-   * embedding profile must cover every source. Returns the unmet prerequisites. */
+   * derived link and entity witness must be in order. Returns the unmet prerequisites. */
   private async activationCausesTx(tx: ManagedTransaction, target: Generation, policy: PolicyState, live: number): Promise<string[]> {
     const sources = await tx.run<{ id: string; seq: number }>(`MATCH (e:Element:Episode) WHERE e.ingest_seq > 0 AND e.ingest_seq <= $seq
       RETURN e.id AS id,e.ingest_seq AS seq LIMIT 257`, { seq: live });
@@ -222,9 +211,7 @@ export class ActivationStore {
     const custodyBad = await this.derivedCustodyBadTx(tx, target, sources.records, maxDerived);
     const linkBad = await derivedLinksBadTx(tx, target.id, maxDerived);
     const witnessBad = await entityWitnessesBadTx(tx, target.id, policy.policy_revision, maxDerived);
-    const embeddingCoverageBad = this.core.embeddingProvider ? await embeddingCoverageBadTx(tx, embeddingProfileId(this.core.embeddingProvider.profile), target.id) : false;
     return [
-      ...(embeddingCoverageBad ? ["selected_model_embedding_coverage"] : []),
       ...(custodyBad ? ["derived_authority_and_links"] : []),
       ...(witnessBad ? ["entity_witness_policy_coverage"] : []),
       ...(linkBad ? ["invalidation_mapping_equivalence"] : []),
@@ -247,8 +234,8 @@ export class ActivationStore {
       await tx.run(`MATCH (g:ExtractionGeneration {id:$id}), (s:Meta {key:'extraction_selector'})
         SET g.state='active',g.body=$body,s.generation_id=$id,s.selector_version=s.selector_version+1`, { id: target.id, body: canonicalExtractionBody(activated) });
       await tx.run(`MERGE (r:DerivedServingReadiness {generation:$generation})
-        SET r.state='COMPLETE',r.profile_id=$profile,r.policy_revision=$policy,r.covered_ingest_seq=$seq,r.link_revision=$revision`, { generation: target.id,
-          profile: this.core.embeddingProvider ? embeddingProfileId(this.core.embeddingProvider.profile) : "embeddings-disabled-v1", policy: policy.policy_revision, seq: live, revision: live });
+        SET r.state='COMPLETE',r.policy_revision=$policy,r.covered_ingest_seq=$seq,r.link_revision=$revision
+        REMOVE r.profile_id`, { generation: target.id, policy: policy.policy_revision, seq: live, revision: live });
       return activated;
     });
   }

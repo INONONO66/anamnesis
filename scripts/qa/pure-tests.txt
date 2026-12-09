@@ -1,7 +1,6 @@
 packages/core/src/dynamics/numeric.test.ts
 packages/core/src/dynamics/dynamics.test.ts
 packages/core/src/dynamics/state.test.ts
-packages/core/src/openai-embedding-provider.test.ts
 packages/core/src/objects.test.ts
 packages/core/src/extraction.test.ts
 packages/core/src/jev-gate.test.ts
@@ -13,7 +12,7 @@ packages/core/src/openai-extraction-provider.test.ts
 packages/core/src/extraction-chat-output.test.ts
 packages/core/src/extraction-lifecycle.test.ts
 packages/core/src/anthropic-extraction-provider.test.ts
-packages/core/src/embedding-recall.test.ts
+packages/core/src/recall-budget.test.ts
 packages/protocol/src/generation-readiness.test.ts
 packages/protocol/src/relation-judge.test.ts
 packages/protocol/src/extraction.test.ts

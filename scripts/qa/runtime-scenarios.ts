@@ -33,13 +33,9 @@ const CASE_TEST_PATHS = new Map<string, string[]>([
     "packages/core/src/legacy-integrity.test.ts",
     "packages/core/src/storage-contract.test.ts",
   ]],
-  ["fact-embedding-recovery", [
-    "scripts/qa/embedding-recall-runtime.test.ts",
-    "packages/core/src/embedding-recall.test.ts",
-  ]],
   ["exact-budget", [
     "scripts/qa/recall-tokenizer-runtime.test.ts",
-    "packages/core/src/embedding-recall.test.ts",
+    "packages/core/src/recall-budget.test.ts",
   ]],
   ["receipt-policy-transaction", [
     "packages/core/src/receipts.test.ts",

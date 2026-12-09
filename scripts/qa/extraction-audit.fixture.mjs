@@ -69,7 +69,7 @@ test('claim-only pipeline cannot advance audit coverage; decisions are atomic wi
   await assert.rejects(advance('active_extraction'),/extraction_audit_incomplete/);
   const result=await f.run(task);await advance('active_extraction');await advance('episodes');
   assert.equal((await f.store.getExtractionGeneration(f.g.id,context)).covered_ingest_seq,1);
-  // Embedding coverage gates activation only when an embedding provider is configured (#233); audit-only coverage with per-source custody activates.
+  // Audit-only coverage with per-source custody activates.
   const active=await f.store.cutoverExtractionGeneration({generation_id:f.g.id,expected_generation_id:null,expected_selector_version:0},context);
   assert.equal(active.state,'active');
   audit('audit-only-coverage',{result,active});

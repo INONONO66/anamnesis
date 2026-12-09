@@ -1,63 +1,19 @@
 import { expect, test } from "bun:test";
 import { Store } from "./store.ts";
-import { EmbeddingError, EmbeddingProfile, HttpEmbeddingProvider, embeddingProfileId, httpStatusReason, validateVector } from "./embedding.ts";
 import { admittedBudget, packRecall, renderContext, recallResponseBytes } from "./recall.ts";
 import { countBudget } from "./dynamics/budget.ts";
-import { RpcEmbeddingAttempt, RpcRecallParams, RpcRecallResult, RpcRecallItem, RpcRequest, RpcOutputBudget } from "../../protocol/src/rpc.ts";
+import { RpcRecallParams, RpcRecallResult, RpcRecallItem, RpcRequest, RpcOutputBudget } from "../../protocol/src/rpc.ts";
 
-test("embedding recovery and hybrid recall have real core and wire entry points", () => {
-  expect(typeof Reflect.get(Store.prototype, "recoverEmbedding")).toBe("function");
+test("hybrid recall has real core and wire entry points", () => {
   expect(typeof Reflect.get(Store.prototype, "recall")).toBe("function");
-  expect(typeof Reflect.get(Store.prototype, "embeddingStatus")).toBe("function");
-  expect(typeof Reflect.get(Store.prototype, "requeueQuarantinedEmbeddings")).toBe("function");
-  expect(typeof Reflect.get(Store.prototype, "drainEmbeddingOutbox")).toBe("function");
   expect(RpcRequest.safeParse({ jsonrpc: "2.0", id: 1, method: "recall", params: { query: "A\né🙂", budget: { unit: "unicode_scalars", limit: 8 } } }).success).toBe(true);
-  expect(RpcRequest.safeParse({ jsonrpc: "2.0", id: 2, method: "embedding.requeue", params: { limit: 5, reasons: ["provider_unavailable_exhausted"] } }).success).toBe(true);
-  expect(RpcRequest.safeParse({ jsonrpc: "2.0", id: 3, method: "embedding.requeue", params: { limit: 0 } }).success).toBe(false);
-  expect(RpcRequest.safeParse({ jsonrpc: "2.0", id: 4, method: "embedding.recover", params: { operation_id: id(1), fact_id: id(2) } }).success).toBe(true);
-  expect(RpcRequest.safeParse({ jsonrpc: "2.0", id: 5, method: "embedding.recover", params: { operation_id: id(1), episode_id: id(2) } }).success).toBe(false);
   const recall: RpcRecallParams = { query: "context" };
   expect(RpcRecallParams.parse(recall).window).toBe(2);
   for (const window of [0, 1, 8]) expect(RpcRecallParams.parse({ query: "context", window }).window).toBe(window);
   for (const window of [-1, 1.5, 9]) expect(RpcRecallParams.safeParse({ query: "context", window }).success).toBe(false);
 });
 
-test("attempt rows carry the deferred state, the exhausted reason and transport detail; older rows parse without detail", () => {
-  const base = { operation_id: id(1), fact_id: id(2), profile_id: "a".repeat(64), model: "wiring-fixture", model_incarnation: "b".repeat(64),
-    dimensions: 2, input_revision: "c".repeat(64), input_digest: "d".repeat(64), created_at: 1, completed_at: 2 };
-  expect(RpcEmbeddingAttempt.parse({ ...base, state: "deferred", reason: "provider_unavailable", detail: "http 503" })).toMatchObject({ state: "deferred", detail: "http 503" });
-  expect(RpcEmbeddingAttempt.parse({ ...base, state: "quarantined", reason: "provider_unavailable_exhausted", detail: "timeout 30000ms" }).reason).toBe("provider_unavailable_exhausted");
-  expect(RpcEmbeddingAttempt.parse({ ...base, state: "quarantined", reason: "provider_unavailable" }).detail).toBeNull();
-  expect(RpcEmbeddingAttempt.safeParse({ ...base, state: "quarantined", reason: "provider_unavailable", detail: "x".repeat(257) }).success).toBe(false);
-});
-
-test("the HTTP provider classifies by the failing condition: a 503 is deferred, a 400 is terminal, a dead socket is unavailable", async () => {
-  // A temporary outage (503) must defer within the transient budget, never quarantine; a deterministic 400 is terminal.
-  for (const [status, reason] of [[503, "provider_unavailable"], [429, "provider_unavailable"], [400, "provider_rejected"], [404, "provider_rejected"]] as const) {
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("nope", { status }) });
-    try {
-      const error = await new HttpEmbeddingProvider({ endpoint: `http://127.0.0.1:${server.port}/v1/embeddings`, profile, timeout_ms: 5000 }).embed("hello", "document").then(() => null, error => error);
-      expect(error).toBeInstanceOf(EmbeddingError);
-      expect(error).toMatchObject({ reason, detail: `http ${status}` });
-    } finally { await server.stop(true); }
-  }
-  expect([408, 425, 429, 500, 502, 503, 504].map(httpStatusReason)).toEqual(Array<"provider_unavailable">(7).fill("provider_unavailable"));
-  expect([400, 401, 403, 404, 413, 422].map(httpStatusReason)).toEqual(Array<"provider_rejected">(6).fill("provider_rejected"));
-  const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("unused") }), port = closed.port;
-  await closed.stop(true);
-  const unavailable = await new HttpEmbeddingProvider({ endpoint: `http://127.0.0.1:${port}/v1/embeddings`, profile, timeout_ms: 5000 }).embed("hello", "document").then(() => null, error => error);
-  expect(unavailable).toBeInstanceOf(EmbeddingError);
-  expect(unavailable).toMatchObject({ reason: "provider_unavailable" });
-  expect(typeof unavailable.detail).toBe("string");
-  expect(unavailable.detail.length).toBeGreaterThan(0);
-  const oversized = await new HttpEmbeddingProvider({ endpoint: `http://127.0.0.1:${port}/v1/embeddings`, profile, timeout_ms: 5000 }).embed("x".repeat(8193), "document").then(() => null, error => error);
-  expect(oversized).toMatchObject({ reason: "input_too_large", detail: "8193 bytes > 8192" });
-  expect(() => validateVector([1, 0, 0], profile)).toThrow(expect.objectContaining({ reason: "invalid_vector", detail: "dimensions" }));
-  expect(() => validateVector([2, 0], profile)).toThrow(expect.objectContaining({ reason: "invalid_vector", detail: "norm" }));
-});
 const id = (n: number) => `0192f3a1-5e7b-7c3d-9f21-${String(n).padStart(12, "0")}`;
-const profile = EmbeddingProfile.parse({ model: "wiring-fixture", model_incarnation: "a".repeat(64), dimensions: 2,
-  document_prefix: "", query_prefix: "", max_input_bytes: 8192, norm: "unit_l2", norm_tolerance: 0.001 });
 function item(n: number, content = "A\né🙂"): RpcRecallItem {
   return { id: id(n), kind: "Episode", schema: "anamnesis.original-message/1", epistemic: "observed", content,
     time: { value: "2026-09-01T00:00:00Z", precision: "second" }, score: 0.01, relevance: 0.01, mass: 1, utility: 0,
@@ -67,18 +23,9 @@ function item(n: number, content = "A\né🙂"): RpcRecallItem {
 function base(budget: RpcOutputBudget): RpcRecallResult {
   return { usage_id: id(999), results: [], companions: [], entities: [], context_text: "", used_budget: 0,
     renderer: "canonical-jsonl-v1", budget, diagnostics: { pipeline: "derived-hybrid-v1", now: 0, T: 0, policy_revision: 0,
-      channels_used: ["bm25"], vector_reason: "not_configured", embedding_profile_id: null, candidate_count: 2, skipped_bundles: 0,
-      identity_mode: "exact_episode_id" } };
+      channels_used: ["bm25"], candidate_count: 2, skipped_bundles: 0, identity_mode: "exact_episode_id" } };
 }
 
-test("model incarnation, dimensions, finite unit norm and profile templates are strict", () => {
-  expect(validateVector([1, 0], profile)).toEqual([1, 0]);
-  for (const vector of [[1], [1, 0, 0], [0, 0], [2, 0], [Infinity, 0], [NaN, 0], ["1", 0]]) expect(() => validateVector(vector, profile)).toThrow();
-  for (const patch of [{ dimensions: 0 }, { dimensions: 1.5 }, { model_incarnation: "latest" }, { norm: "any" }, { norm_tolerance: 1 }, { extra: 1 }])
-    expect(EmbeddingProfile.safeParse({ ...profile, ...patch }).success).toBe(false);
-  expect(embeddingProfileId(profile)).not.toBe(embeddingProfileId({ ...profile, model_incarnation: "b".repeat(64) }));
-  expect(embeddingProfileId(profile)).not.toBe(embeddingProfileId({ ...profile, query_prefix: "query: " }));
-});
 test("exact final UTF8/scalar budgets include source provenance, escapes and separators", () => {
   const bundles = [1, 2].map(n => ({ primary: item(n), companions: [], optional: [] }));
   for (const unit of ["utf8_bytes", "unicode_scalars"] as const) {
@@ -132,7 +79,7 @@ function factBundle() {
   const primary: Extract<RpcRecallItem, { kind: "Fact" }> = {
     ...source, id: id(10), kind: "Fact", schema: "anamnesis.claim/1", epistemic: "derived",
     provenance: { ...source.provenance, derived_from: [{ id: source.id, kind: "Episode", visible_at_T: true }] },
-    window: { source: source.id, before: [id(2), id(1)], after: [id(4), id(5)] }, channels: ["vector"],
+    window: { source: source.id, before: [id(2), id(1)], after: [id(4), id(5)] }, channels: ["bm25"],
   };
   const companions: RpcRecallItem[] = [];
   return { primary, companions, optional: [5, 1, 4, 2].map(n => item(n)) };

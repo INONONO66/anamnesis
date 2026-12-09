@@ -51,11 +51,8 @@ test("digest then full-content top-20 recall preserves the fence and includes ma
       expect(pipeline.claim.state).toBe("succeeded"); expect(pipeline.judge?.state).toBe("succeeded");
     }
     for (const partition of ["episodes", "active_extraction"] as const) await engine.store.recordExtractionCoverage({ generation_id: generation.id, partition, expected_covered_ingest_seq: 0, covered_ingest_seq: 20 }, context);
-    expect(await engine.drainEmbeddingOutbox(1000)).toEqual({ drained: 0, reason: "embeddings_disabled" });
     const selection = await engine.readExtractionSelection(context);
     await engine.cutoverExtractionGeneration({ generation_id: generation.id, expected_generation_id: selection.generation_id, expected_selector_version: selection.selector_version }, context);
-    // No embedding provider: all 21 materialized Facts still lack a vector.
-    expect((await engine.status()).pendingOutbox).toBe(21);
     const rows = await driver.executeQuery("MATCH (f:Fact)-[:DERIVED_FROM]->(e:Episode) RETURN f.id AS id,f.content AS content,e.id AS source ORDER BY f.id");
     const visible = rows.records.filter(row => row.get("source") === sources[0]).map(row => String(row.get("id")));
     const hidden = String(rows.records.find(row => row.get("source") === sources[1])!.get("id"));

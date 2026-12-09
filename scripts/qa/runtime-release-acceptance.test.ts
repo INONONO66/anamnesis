@@ -36,7 +36,6 @@ test("v01 acceptance is one current-built Node/UDS/owned Neo4j narrative", async
   for (const source of [
     "app/anamnesis/recall-publication.test.mjs",
     "app/anamnesis/runtime-release-acceptance.scenarios.fixture.mjs",
-    "app/anamnesis/embedding-recall.surface.mjs",
     "app/anamnesis/tokenizer.surface.mjs",
     "app/anamnesis/tokenizer.fixture.cjs",
     "app/anamnesis/tokenizer-install.fixture.mjs",
