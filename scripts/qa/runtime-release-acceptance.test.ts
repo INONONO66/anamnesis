@@ -93,7 +93,7 @@ test("v01 acceptance is one current-built Node/UDS/owned Neo4j narrative", async
   for (const checkpoint of [
     "policy-publication", "failed-send",
     "partial-and-crash", "shutdown-pending-publication",
-    "verified", "whole-context-exact-fit-one-below-zero",
+    "whole-context-exact-fit-one-below-zero",
     "1MiB-response-bound", "usage-survives-restart", "GREEN-real-daemon", "g003-v01-surfaces",
   ]) expect(matching(checkpoint)).toHaveLength(1);
   expect(matching("publication-scenario-pass")).toHaveLength(4);

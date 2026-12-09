@@ -101,7 +101,7 @@ export class ActivationStore {
       const omission = this.extractionPipelineOmission(pipeline);
       if (omission) return extractionBodyDigest({ prior, ...omission });
       if (pipeline.state !== 'known' || pipeline.claim.state !== 'succeeded' || pipeline.judge?.state !== 'succeeded') throw new ExtractionAuditError('extraction_audit_incomplete');
-      // These rows seal audit work only, never materialization/embedding readiness.
+      // These rows seal audit work only, never materialization readiness.
       return extractionBodyDigest({prior,pipeline_id:task.id,judge_attempt_id:pipeline.judge_attempt!.id,decisions:pipeline.decisions.map(d=>d.disposition)});
     }
     if (attempt.state !== "succeeded" || !["retain", "correct"].includes(attempt.disposition ?? "")) return extractionBodyDigest({ prior, id: attempt.id, seq: attempt.source_ingest_seq, state: attempt.state, reason: attempt.reason, disposition: attempt.disposition });

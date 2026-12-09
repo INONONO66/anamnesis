@@ -12,7 +12,7 @@ const OWNER_LABEL = 'anamnesis.qa.owner';
 const execute = promisify(execFile);
 function environment(root) {
   const env = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_NEO4J_URI: 'bolt://127.0.0.1:1', ANAMNESIS_NEO4J_PASSWORD: 'g3-unused-password' };
-  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|EMBEDDING_|NEO4J_CONTAINER|QA_OWNER)/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|NEO4J_CONTAINER|QA_OWNER)/.test(key)) delete env[key];
   return env;
 }
 async function cli(args, env) {

@@ -13,7 +13,7 @@ test("built operator imports JSONL, rebuilds historical Episodes and retains ass
   const env = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: token,
     ANAMNESIS_NEO4J_URI: uri, ANAMNESIS_NEO4J_PASSWORD: password };
   // This scenario exercises operator and admission paths, with no external providers.
-  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|EMBEDDING_|RPC_TCP)/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|RPC_TCP)/.test(key)) delete env[key];
   const driver = neo4j.driver(uri, neo4j.auth.basic("neo4j", password), { disableLosslessIntegers: true });
   const launch = () => startProcess("node", ["dist/anamnesis-daemon.mjs"], { env, deadlineMs: 60000, readyLine: /"event":"listening"/ });
   let daemon = launch(), client: RpcClient | undefined;

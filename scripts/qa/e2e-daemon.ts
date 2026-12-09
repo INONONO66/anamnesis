@@ -140,14 +140,14 @@ export async function runE2eDaemon(evidence = resolve(".omo/evidence/auto-pipeli
   const parent = await mkdtemp(join(qaParent, "ana-g7-")), root = join(parent, "runtime"), secretRoot = await mkdtemp(join(qaParent, "ana-g7-key-"));
   const key = join(secretRoot, "provider.json"), owner = `g7-${randomUUID()}`, name = `anamnesis-qa-${owner}`;
   const password = `qa-${randomUUID()}`;
-  // The daemon enables its extraction lane from ANAMNESIS_LLM_* (runtime.ts runs loadProviderConfig when ANAMNESIS_LLM_BASE_URL or
-  // ANAMNESIS_EMBEDDING_BASE_URL is set); prompt files come from ANAMNESIS_EXTRACTION_PROMPT_FILE / ANAMNESIS_RELATION_PROMPT_FILE
+  // The daemon enables its extraction lane from ANAMNESIS_LLM_* (runtime.ts runs loadProviderConfig when ANAMNESIS_LLM_BASE_URL is
+  // set); prompt files come from ANAMNESIS_EXTRACTION_PROMPT_FILE / ANAMNESIS_RELATION_PROMPT_FILE
   // (repo defaults unless the operator overrides them, so they are deliberately NOT stripped below).
   const env: NodeJS.ProcessEnv = { ...process.env, ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_NEO4J_PASSWORD: password,
     ANAMNESIS_NEO4J_USER: "neo4j", ANAMNESIS_NEO4J_DATABASE: "neo4j", ANAMNESIS_LLM_MODEL: "claude-haiku-4-5",
-    ANAMNESIS_LLM_DIALECT: "anthropic_messages", ANAMNESIS_LLM_API_KEY_FILE: key, ANAMNESIS_QA_EMBEDDINGS: "1" };
-  // Fixture providers (ANAMNESIS_EXTRACTION_CONFIG / ANAMNESIS_EMBEDDING_CONFIG) and foreign runtime identity are dropped.
-  for (const field of Object.keys(env)) if (/^ANAMNESIS_(EMBEDDING_|EXTRACTION_CONFIG|RUNTIME_SOCKET|RUNTIME_TOKEN|NEO4J_CONTAINER|QA_OWNER|OBJECTS_ROOT)/.test(field)) delete env[field];
+    ANAMNESIS_LLM_DIALECT: "anthropic_messages", ANAMNESIS_LLM_API_KEY_FILE: key };
+  // The fixture provider (ANAMNESIS_EXTRACTION_CONFIG) and foreign runtime identity are dropped.
+  for (const field of Object.keys(env)) if (/^ANAMNESIS_(EXTRACTION_CONFIG|RUNTIME_SOCKET|RUNTIME_TOKEN|NEO4J_CONTAINER|QA_OWNER|OBJECTS_ROOT)/.test(field)) delete env[field];
   let tunnel: ChildProcess | undefined, daemon: ChildProcess | undefined, daemonDone: Promise<void> | undefined, lines: LineStream | undefined;
   let stderrBytes = 0;
   let driver: Driver | undefined, client: RpcClient | undefined, containerCreated = false;

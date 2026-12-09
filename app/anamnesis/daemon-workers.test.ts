@@ -85,7 +85,7 @@ async function fixture(extra: NodeJS.ProcessEnv, run: (daemon: Daemon) => Promis
   let child: ChildProcess | undefined;
   try {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EMBEDDING_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_|LISTEN)/.test(name)) delete env[name];
     Object.assign(env, { ANAMNESIS_RUNTIME_ROOT: root, ANAMNESIS_RUNTIME_TOKEN: TOKEN, ANAMNESIS_NEO4J_PASSWORD: "unused-offline", ANAMNESIS_NEO4J_URI: "bolt://127.0.0.1:1" }, extra);
     child = spawn("node", [bundle], { env, stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";

@@ -35,7 +35,7 @@ async function fixture(run, configure = async () => ({})) {
   let child, lines; const sockets=[];
   try {
     const env = { ...process.env };
-    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EMBEDDING_|EXTRACTION_)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^ANAMNESIS_(LLM_|EXTRACTION_)/.test(name)) delete env[name];
     Object.assign(env, { ANAMNESIS_NEO4J_URI:'bolt://127.0.0.1:1' }, await configure(root));
     child=spawn(process.execPath,[entry],{env:{...env,ANAMNESIS_RUNTIME_ROOT:root,ANAMNESIS_RUNTIME_TOKEN:'correct-token',ANAMNESIS_NEO4J_PASSWORD:'unused-offline'},stdio:['ignore','pipe','pipe']});
     lines=createInterface({input:child.stdout});
